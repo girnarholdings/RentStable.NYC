@@ -157,8 +157,14 @@ fn export_db_impl(
                 zipcode: row.get(4)?,
                 city: row.get(5)?,
                 dhcr_building_count: row.get::<_, i64>(6)?.max(1) as u32,
-                pluto_units_res: row.get::<_, Option<i64>>(7)?.filter(|&v| v > 0).map(|v| v as u32),
-                year_built: row.get::<_, Option<i64>>(8)?.filter(|&v| v > 0).map(|v| v as u16),
+                pluto_units_res: row
+                    .get::<_, Option<i64>>(7)?
+                    .filter(|&v| v > 0)
+                    .map(|v| v as u32),
+                year_built: row
+                    .get::<_, Option<i64>>(8)?
+                    .filter(|&v| v > 0)
+                    .map(|v| v as u16),
                 owner_name: row
                     .get::<_, Option<String>>(9)?
                     .map(|s| s.trim().to_string())

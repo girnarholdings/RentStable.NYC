@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://nyc-rs-index.pages.dev/sitemap.xml

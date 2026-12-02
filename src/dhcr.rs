@@ -100,24 +100,31 @@ pub fn sync_dhcr(db_path: &Path, pdf_dir: &Path, force: bool) -> Result<()> {
     }
 
     // Parse all changed PDFs in parallel across boroughs using rayon.
-    let parsed: Vec<(Borough, String, String, String, Vec<BblLot>, Vec<Building>, usize)> =
-        to_parse
-            .into_par_iter()
-            .map(|(boro, url, _path, bytes, sha, run_key)| {
-                let bt = Instant::now();
-                let (lots, buildings, raw_rows) = parse_dhcr_pdf_bytes(boro, &bytes)
-                    .with_context(|| format!("failed to parse DHCR PDF for {}", boro.name()))?;
-                println!(
-                    "  [{}] parsed {} raw rows -> {} lots, {} buildings in {:.2}s",
-                    boro.name(),
-                    raw_rows,
-                    lots.len(),
-                    buildings.len(),
-                    bt.elapsed().as_secs_f64()
-                );
-                Ok((boro, url, sha, run_key, lots, buildings, raw_rows))
-            })
-            .collect::<Result<Vec<_>>>()?;
+    let parsed: Vec<(
+        Borough,
+        String,
+        String,
+        String,
+        Vec<BblLot>,
+        Vec<Building>,
+        usize,
+    )> = to_parse
+        .into_par_iter()
+        .map(|(boro, url, _path, bytes, sha, run_key)| {
+            let bt = Instant::now();
+            let (lots, buildings, raw_rows) = parse_dhcr_pdf_bytes(boro, &bytes)
+                .with_context(|| format!("failed to parse DHCR PDF for {}", boro.name()))?;
+            println!(
+                "  [{}] parsed {} raw rows -> {} lots, {} buildings in {:.2}s",
+                boro.name(),
+                raw_rows,
+                lots.len(),
+                buildings.len(),
+                bt.elapsed().as_secs_f64()
+            );
+            Ok((boro, url, sha, run_key, lots, buildings, raw_rows))
+        })
+        .collect::<Result<Vec<_>>>()?;
 
     // Upsert each borough into SQLite in a single transaction per borough.
     let mut total_lots = 0usize;
@@ -127,7 +134,15 @@ pub fn sync_dhcr(db_path: &Path, pdf_dir: &Path, force: bool) -> Result<()> {
         total_bldgs += buildings.len();
         db::upsert_dhcr_borough(&mut conn, &lots, &buildings)
             .with_context(|| format!("failed to upsert DHCR rows for {}", boro.name()))?;
-        record_dhcr_run(&conn, &run_key, &url, &sha, buildings.len() as u64, lots.len(), raw_rows)?;
+        record_dhcr_run(
+            &conn,
+            &run_key,
+            &url,
+            &sha,
+            buildings.len() as u64,
+            lots.len(),
+            raw_rows,
+        )?;
     }
 
     println!(
@@ -164,7 +179,9 @@ fn record_dhcr_run(
 
 /// Auto-discovers the latest DHCR PDF URLs from the NYC Rent Guidelines Board page,
 /// selecting the highest year per borough and falling back to `Borough::default_dhcr_pdf_url`.
-pub(crate) fn discover_dhcr_pdf_urls(client: &reqwest::blocking::Client) -> HashMap<Borough, String> {
+pub(crate) fn discover_dhcr_pdf_urls(
+    client: &reqwest::blocking::Client,
+) -> HashMap<Borough, String> {
     let mut out: HashMap<Borough, String> = Borough::ALL
         .into_iter()
         .map(|b| (b, b.default_dhcr_pdf_url().to_string()))
@@ -681,11 +698,15 @@ mod tests {
         let urls = extract_latest_pdf_urls_from_html(html);
         assert_eq!(
             urls.get(&Borough::StatenIsland).map(String::as_str),
-            Some("https://rentguidelinesboard.cityofnewyork.us/wp-content/uploads/2026/11/2025-DHCR-Bldg-File-Staten-Island.pdf")
+            Some(
+                "https://rentguidelinesboard.cityofnewyork.us/wp-content/uploads/2026/11/2025-DHCR-Bldg-File-Staten-Island.pdf"
+            )
         );
         assert_eq!(
             urls.get(&Borough::Manhattan).map(String::as_str),
-            Some("https://rentguidelinesboard.cityofnewyork.us/wp-content/uploads/2026/11/2025-DHCR-Bldg-File-Manhattan.pdf")
+            Some(
+                "https://rentguidelinesboard.cityofnewyork.us/wp-content/uploads/2026/11/2025-DHCR-Bldg-File-Manhattan.pdf"
+            )
         );
     }
 
@@ -779,8 +800,15 @@ mod tests {
             lots.len(),
             buildings.len()
         );
-        assert!(raw_rows >= 150, "expected >=150 raw rows in SI PDF, got {raw_rows}");
-        assert!(lots.len() >= 100, "expected >=100 lots in SI PDF, got {}", lots.len());
+        assert!(
+            raw_rows >= 150,
+            "expected >=150 raw rows in SI PDF, got {raw_rows}"
+        );
+        assert!(
+            lots.len() >= 100,
+            "expected >=100 lots in SI PDF, got {}",
+            lots.len()
+        );
         assert!(buildings.len() >= lots.len());
         // Verify multi-building lot 5005950015 (Arlo Rd) is grouped cleanly
         let arlo_lot = lots.iter().find(|l| l.bbl == "5005950015");

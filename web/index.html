@@ -3,14 +3,75 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>NYC Rent-Stabilized Livability Index — 5-Borough Building Grades</title>
-  <meta name="description" content="Search and compare every NYC rent-stabilized building across all 5 boroughs, graded 0–100 (A–F) using official DHCR lists and HPD heat, pest, bedbug, and hazard records.">
+  <title>RentStable.NYC — NYC Rent-Stabilized Building Livability Index</title>
+  <meta name="description" content="RentStable.NYC grades all 51,578 NYC rent-stabilized buildings 0–100 (A–F) across all 5 boroughs using official NYS DHCR building lists and NYC HPD heat, pest, bedbug, and hazard records.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://nyc-rs-index.pages.dev/">
   <meta name="theme-color" content="#f4f6f8" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
-  <meta property="og:title" content="NYC Rent-Stabilized Livability Index">
-  <meta property="og:description" content="Livability grades (A–F) for 45,000+ NYC rent-stabilized buildings from official DHCR and HPD violation, complaint, and bedbug records.">
+  <meta property="og:site_name" content="RentStable.NYC">
   <meta property="og:type" content="website">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23161614'/%3E%3Cpath d='M8 24V10l8-4 8 4v14h-5v-6h-6v6H8z' fill='%23faf9f5'/%3E%3Crect x='13' y='11' width='2.5' height='2.5' fill='%23161614'/%3E%3Crect x='16.5' y='11' width='2.5' height='2.5' fill='%23161614'/%3E%3C/svg%3E">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://nyc-rs-index.pages.dev/">
+  <meta property="og:title" content="RentStable.NYC — NYC Rent-Stabilized Building Livability Index">
+  <meta property="og:description" content="Livability grades (0–100, A–F) for all 51,578 NYC rent-stabilized buildings across Manhattan, Brooklyn, Bronx, Queens, and Staten Island from official DHCR and HPD records.">
+  <meta property="og:image" content="https://nyc-rs-index.pages.dev/og-card.svg">
+  <meta property="og:image:type" content="image/svg+xml">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="RentStable.NYC overview showing 51,578 NYC rent-stabilized buildings, 1,572,209 estimated units, citywide median score 70.3 out of 100, and A through F grade distribution.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="RentStable.NYC — NYC Rent-Stabilized Building Livability Index">
+  <meta name="twitter:description" content="Search 51,578 NYC rent-stabilized buildings graded 0–100 (A–F) on heat, pests, bedbugs, and open Class C hazards from official DHCR and HPD data.">
+  <meta name="twitter:image" content="https://nyc-rs-index.pages.dev/og-card.svg">
+  <meta name="twitter:image:alt" content="RentStable.NYC overview showing 51,578 NYC rent-stabilized buildings, 1,572,209 estimated units, and citywide A through F grade distribution.">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="manifest" href="./site.webmanifest">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebApplication",
+          "name": "RentStable.NYC",
+          "alternateName": "NYC Rent-Stabilized Building Livability Index",
+          "url": "https://nyc-rs-index.pages.dev/",
+          "applicationCategory": "PublicDataApplication",
+          "operatingSystem": "Any",
+          "inLanguage": "en-US",
+          "isAccessibleForFree": true,
+          "description": "Searchable civic housing almanac grading all 51,578 New York City rent-stabilized buildings 0–100 (A–F) using official NYS DHCR rent-stabilized building lists and NYC Open Data HPD violation, complaint, and bedbug records."
+        },
+        {
+          "@type": "Dataset",
+          "name": "RentStable.NYC — 2025 NYC Rent-Stabilized Building Livability Dataset",
+          "url": "https://nyc-rs-index.pages.dev/",
+          "description": "Five-borough index of 51,578 NYC rent-stabilized buildings across 48,021 tax lots (BBLs) linked to 493,732 reported apartment units and 8.1M+ HPD violation, complaint, and bedbug filings.",
+          "inLanguage": "en-US",
+          "isAccessibleForFree": true,
+          "spatialCoverage": {
+            "@type": "Place",
+            "name": "New York City, NY, USA"
+          },
+          "temporalCoverage": "2020/2026",
+          "keywords": [
+            "NYC rent stabilized buildings",
+            "DHCR rent stabilization list",
+            "NYC HPD violations",
+            "NYC housing livability grades",
+            "New York City BBL building lookup"
+          ],
+          "distribution": [
+            {
+              "@type": "DataDownload",
+              "encodingFormat": "application/json",
+              "contentUrl": "https://nyc-rs-index.pages.dev/data/meta.json"
+            }
+          ]
+        }
+      ]
+    }
+  </script>
   <script>
     (function () {
       try {
@@ -41,8 +102,8 @@
             </svg>
           </div>
           <div class="brand-copy">
-            <h1 class="site-title">NYC Rent-Stabilized Index</h1>
-            <p class="site-tagline">Livability grades from official DHCR &amp; HPD records</p>
+            <h1 class="site-title">RentStable.NYC</h1>
+            <p class="site-tagline">NYC Rent-Stabilized Building Livability Index · Official DHCR &amp; HPD records</p>
           </div>
         </div>
 
@@ -295,7 +356,7 @@
       <footer class="site-footer">
         <details class="methodology-disclosure">
           <summary class="methodology-summary">
-            <span>Methodology, score formula &amp; official data sources</span>
+            <span>RentStable.NYC methodology, score formula &amp; official data sources</span>
             <svg class="chevron-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="m6 9 6 6 6-6"/>
             </svg>
@@ -314,6 +375,10 @@
             </p>
           </div>
         </details>
+        <div class="footer-colophon">
+          <span class="footer-brand"><strong>RentStable.NYC</strong> — NYC Rent-Stabilized Building Livability Index</span>
+          <span class="footer-sources">Public data from NYS DHCR &amp; NYC Open Data HPD · Informational guide, not legal advice</span>
+        </div>
       </footer>
     </main>
   </div>

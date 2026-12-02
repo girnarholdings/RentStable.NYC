@@ -297,7 +297,10 @@ mod tests {
         fs::write(tmp.join("data/meta.json"), "{}").unwrap();
         let root = fs::canonicalize(&tmp).unwrap();
 
-        assert_eq!(resolve_safe_path(&root, "/").unwrap(), root.join("index.html"));
+        assert_eq!(
+            resolve_safe_path(&root, "/").unwrap(),
+            root.join("index.html")
+        );
         assert_eq!(
             resolve_safe_path(&root, "/data/meta.json?v=1").unwrap(),
             root.join("data/meta.json")
@@ -327,7 +330,10 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("nyc-rs-srv-live-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
-        let big_json = format!("{{\"items\":[{}]}}", "\"test\",".repeat(300).trim_end_matches(','));
+        let big_json = format!(
+            "{{\"items\":[{}]}}",
+            "\"test\",".repeat(300).trim_end_matches(',')
+        );
         fs::write(tmp.join("test.json"), &big_json).unwrap();
         let root = fs::canonicalize(&tmp).unwrap();
 
@@ -357,7 +363,11 @@ mod tests {
         let resp_str = String::from_utf8_lossy(&buf);
         assert!(resp_str.starts_with("HTTP/1.1 200 OK"));
         assert!(resp_str.contains("application/json; charset=utf-8"));
-        assert!(resp_str.to_ascii_lowercase().contains("content-encoding: br"));
+        assert!(
+            resp_str
+                .to_ascii_lowercase()
+                .contains("content-encoding: br")
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }

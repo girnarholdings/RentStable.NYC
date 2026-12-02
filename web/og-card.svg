@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="RentStable.NYC — NYC Rent-Stabilized Building Livability Index">
+  <rect width="1200" height="630" fill="#f4f6f8"/>
+  <rect x="44" y="44" width="1112" height="542" rx="18" fill="#ffffff" stroke="#d5dde5" stroke-width="2"/>
+
+  <!-- Brand Mark -->
+  <rect x="92" y="92" width="60" height="60" rx="12" fill="#111827"/>
+  <path d="M105 139v-26l17-8.5 17 8.5v26h-11v-12h-12v12h-11z" fill="#f4f6f8"/>
+  <rect x="114" y="114" width="4.5" height="4.5" rx="0.8" fill="#111827"/>
+  <rect x="125.5" y="114" width="4.5" height="4.5" rx="0.8" fill="#111827"/>
+  <rect x="105" y="139" width="34" height="3" rx="1.5" fill="#157347"/>
+
+  <!-- Masthead -->
+  <text x="172" y="128" font-family="Georgia, 'Times New Roman', serif" font-size="44" font-weight="700" fill="#111827" letter-spacing="-0.8">RentStable.NYC</text>
+  <text x="172" y="154" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="20" fill="#4b5563">NYC Rent-Stabilized Building Livability Index</text>
+
+  <!-- Pill badge -->
+  <rect x="850" y="98" width="258" height="40" rx="20" fill="#ebeff3" stroke="#d5dde5" stroke-width="1.5"/>
+  <text x="979" y="124" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="16" font-weight="600" fill="#374151">DHCR 2025 · NYC HPD</text>
+
+  <!-- Headline -->
+  <text x="92" y="246" font-family="Georgia, 'Times New Roman', serif" font-size="40" font-weight="700" fill="#111827">Every rent-stabilized building in NYC,</text>
+  <text x="92" y="294" font-family="Georgia, 'Times New Roman', serif" font-size="40" font-weight="700" fill="#111827">graded 0–100 (A–F) on real livability.</text>
+
+  <!-- Divider -->
+  <line x1="92" y1="334" x2="1108" y2="334" stroke="#d5dde5" stroke-width="1.5"/>
+
+  <!-- Key Metrics Ledger -->
+  <text x="92" y="372" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="600" fill="#556070">Stabilized Buildings</text>
+  <text x="92" y="410" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="34" font-weight="700" fill="#111827">51,578</text>
+
+  <line x1="330" y1="354" x2="330" y2="416" stroke="#d5dde5" stroke-width="1.5"/>
+  <text x="358" y="372" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="600" fill="#556070">Estimated Units</text>
+  <text x="358" y="410" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="34" font-weight="700" fill="#111827">1,572,209</text>
+
+  <line x1="628" y1="354" x2="628" y2="416" stroke="#d5dde5" stroke-width="1.5"/>
+  <text x="656" y="372" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="600" fill="#556070">Citywide Median</text>
+  <text x="656" y="410" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="34" font-weight="700" fill="#111827">70.3 / 100</text>
+
+  <line x1="900" y1="354" x2="900" y2="416" stroke="#d5dde5" stroke-width="1.5"/>
+  <text x="928" y="372" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="600" fill="#556070">HPD Filings</text>
+  <text x="928" y="410" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="34" font-weight="700" fill="#111827">8.1M+</text>
+
+  <!-- Citywide A-F Grade Bar (31.7% A, 13.7% B, 13.8% C, 14.4% D, 26.4% F across 1016px) -->
+  <g transform="translate(92, 450)">
+    <rect x="0" y="0" width="320" height="46" rx="6" fill="#157347"/>
+    <text x="160" y="29" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#ffffff">A · 32%</text>
+
+    <rect x="324" y="0" width="138" height="46" rx="4" fill="#0369a1"/>
+    <text x="393" y="29" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#ffffff">B · 14%</text>
+
+    <rect x="466" y="0" width="138" height="46" rx="4" fill="#b45309"/>
+    <text x="535" y="29" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#ffffff">C · 14%</text>
+
+    <rect x="608" y="0" width="144" height="46" rx="4" fill="#c2410c"/>
+    <text x="680" y="29" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#ffffff">D · 14%</text>
+
+    <rect x="756" y="0" width="260" height="46" rx="6" fill="#b91c1c"/>
+    <text x="886" y="29" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#ffffff">F · 26%</text>
+  </g>
+
+  <!-- Footer Strip -->
+  <text x="92" y="544" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="18" font-weight="600" fill="#374151">Heat &amp; Hot Water · Pests, Rats &amp; Bedbugs · Open Class C Hazards · BBL → Building → Unit Tree</text>
+  <text x="1108" y="544" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#1849a9">nyc-rs-index.pages.dev</text>
+</svg>

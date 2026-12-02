@@ -131,11 +131,7 @@ pub mod flags {
 
 /// Extracts DHCR regulatory status bitflags from STATUS1/STATUS2/STATUS3 text,
 /// tolerating intra-word PDF kerning spaces (e.g. `"GAR DEN COMPL EX"`).
-pub fn parse_dhcr_status_flags(
-    status1: &str,
-    status2: Option<&str>,
-    status3: Option<&str>,
-) -> u16 {
+pub fn parse_dhcr_status_flags(status1: &str, status2: Option<&str>, status3: Option<&str>) -> u16 {
     let mut bits = 0u16;
     for raw in [Some(status1), status2, status3].into_iter().flatten() {
         let compact: String = raw

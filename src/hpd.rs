@@ -101,7 +101,8 @@ pub fn sync_hpd(db_path: &Path, since_year: u16, force: bool) -> Result<()> {
     if force || !stage_recently_completed(&conn, "hpd_buildings")? {
         let st = Instant::now();
         let hpd_rows = rt.block_on(fetch_hpd_buildings(&client, Arc::clone(&bbl_set)))?;
-        let matched = apply_hpd_buildings(&mut conn, &hpd_rows, &bbl_to_bldgs, &mut hpd_id_to_bldg)?;
+        let matched =
+            apply_hpd_buildings(&mut conn, &hpd_rows, &bbl_to_bldgs, &mut hpd_id_to_bldg)?;
         println!(
             "  [hpd_buildings] fetched {} matching rows, enriched {} buildings in {:.2}s",
             hpd_rows.len(),
@@ -254,10 +255,7 @@ pub fn sync_hpd(db_path: &Path, since_year: u16, force: bool) -> Result<()> {
         )?;
     }
 
-    println!(
-        "HPD sync complete in {:.2}s.",
-        t0.elapsed().as_secs_f64()
-    );
+    println!("HPD sync complete in {:.2}s.", t0.elapsed().as_secs_f64());
     Ok(())
 }
 
@@ -468,8 +466,14 @@ fn parse_hpd_buildings_csv(
         out.push(HpdBuildingRow {
             building_id,
             bbl,
-            house_number: get_col(&rec, i_hnum).unwrap_or("").trim().to_ascii_uppercase(),
-            street_name: get_col(&rec, i_st).unwrap_or("").trim().to_ascii_uppercase(),
+            house_number: get_col(&rec, i_hnum)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_uppercase(),
+            street_name: get_col(&rec, i_st)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_uppercase(),
             bin: non_empty_string(get_col(&rec, i_bin)),
             legal_stories: parse_u16_opt(get_col(&rec, i_stories)).filter(|&s| s > 0 && s < 200),
             residential_units: if units > 0 { Some(units) } else { None },
@@ -560,7 +564,8 @@ fn match_best_building<'a>(
             score += 50;
         } else if !norm_hpd_street.is_empty()
             && !norm_c_street.is_empty()
-            && (norm_c_street.contains(&norm_hpd_street) || norm_hpd_street.contains(&norm_c_street))
+            && (norm_c_street.contains(&norm_hpd_street)
+                || norm_hpd_street.contains(&norm_c_street))
         {
             score += 25;
         }
@@ -574,7 +579,11 @@ fn match_best_building<'a>(
 }
 
 fn parse_leading_number(s: &str) -> Option<u32> {
-    let digits: String = s.trim().chars().take_while(|c| c.is_ascii_digit()).collect();
+    let digits: String = s
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
     digits.parse().ok()
 }
 
@@ -675,7 +684,8 @@ fn parse_pluto_csv(csv_text: &str, bbl_set: &HashSet<String>) -> Result<Vec<Plut
         let units_res = parse_f64_u32_opt(get_col(&rec, i_ures)).filter(|&u| u > 0);
         let units_total = parse_f64_u32_opt(get_col(&rec, i_utot)).filter(|&u| u > 0);
         let num_floors = parse_f64_u16_opt(get_col(&rec, i_flr)).filter(|&f| f > 0 && f < 200);
-        let year_built = parse_f64_u16_opt(get_col(&rec, i_yr)).filter(|&y| (1750..=2030).contains(&y));
+        let year_built =
+            parse_f64_u16_opt(get_col(&rec, i_yr)).filter(|&y| (1750..=2030).contains(&y));
         let owner_name = non_empty_string(get_col(&rec, i_own));
 
         out.push(PlutoLotRow {
@@ -853,7 +863,11 @@ fn parse_violations_csv(
             .unwrap_or("A")
             .trim()
             .to_ascii_uppercase();
-        let class = if class.is_empty() { "A".to_string() } else { class };
+        let class = if class.is_empty() {
+            "A".to_string()
+        } else {
+            class
+        };
 
         let ri_raw = get_col(&rec, i_ri).unwrap_or("").trim();
         let rent_impairing = ri_raw.eq_ignore_ascii_case("Y")
@@ -1472,7 +1486,10 @@ mod tests {
     #[test]
     fn test_apartment_token_normalization() {
         assert_eq!(normalize_apartment_token(" 4a "), Some("4A".to_string()));
-        assert_eq!(normalize_apartment_token("APT 12B"), Some("12B".to_string()));
+        assert_eq!(
+            normalize_apartment_token("APT 12B"),
+            Some("12B".to_string())
+        );
         assert_eq!(normalize_apartment_token("#3R"), Some("3R".to_string()));
         assert_eq!(normalize_apartment_token("BLDG"), None);
         assert_eq!(normalize_apartment_token("PUBLIC AREA"), None);

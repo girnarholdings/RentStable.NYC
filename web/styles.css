@@ -1196,6 +1196,26 @@ p {
 /* Footer Methodology */
 .site-footer {
   margin-top: 0.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.footer-colophon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  padding: 0.2rem 0.25rem;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.footer-brand strong {
+  font-family: var(--font-display);
+  color: var(--ink);
+  font-weight: 700;
 }
 
 .methodology-disclosure {

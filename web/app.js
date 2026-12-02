@@ -1324,10 +1324,21 @@
   }
 
   // ---- Init ----
+  function resolveInitialBorough() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const b = (params.get('boro') || '').toLowerCase();
+      if (b === 'all' || Object.prototype.hasOwnProperty.call(BOROUGHS, b)) {
+        return b;
+      }
+    } catch (_) {}
+    return 'mn';
+  }
+
   function init() {
     syncThemeButton();
     bindEvents();
-    selectBorough('mn');
+    selectBorough(resolveInitialBorough());
   }
 
   if (document.readyState === 'loading') {

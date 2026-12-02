@@ -53,7 +53,9 @@ impl BldgLookup {
             return Some(idx);
         }
         let bbl_num = parse_bbl_u64(bbl_str)?;
-        self.by_bbl.get(&bbl_num).and_then(|list| list.first().copied())
+        self.by_bbl
+            .get(&bbl_num)
+            .and_then(|list| list.first().copied())
     }
 }
 
@@ -162,7 +164,12 @@ pub(crate) fn open_readonly_wal(db_path: &Path) -> Result<Connection> {
         db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .with_context(|| format!("failed to open read-only SQLite DB at {}", db_path.display()))?;
+    .with_context(|| {
+        format!(
+            "failed to open read-only SQLite DB at {}",
+            db_path.display()
+        )
+    })?;
     conn.execute_batch(
         "PRAGMA temp_store = MEMORY;
          PRAGMA cache_size = -65536;
@@ -174,7 +181,11 @@ pub(crate) fn open_readonly_wal(db_path: &Path) -> Result<Connection> {
 
 /// Builds 8 non-overlapping, exhaustive `[lo, hi]` PK ranges covering `[min_id, max_id]`
 /// with finer partitioning in the dense recent tail (top 40% of PKs).
-pub(crate) fn compute_pk_ranges(conn: &Connection, table: &str, pk_col: &str) -> Result<Vec<(i64, i64)>> {
+pub(crate) fn compute_pk_ranges(
+    conn: &Connection,
+    table: &str,
+    pk_col: &str,
+) -> Result<Vec<(i64, i64)>> {
     let sql = format!("SELECT MIN({pk_col}), MAX({pk_col}) FROM {table}");
     let (min_opt, max_opt): (Option<i64>, Option<i64>) =
         conn.query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -827,7 +838,8 @@ fn compute_building_score(
         0.0
     };
 
-    let penalty_persistence = round1((unresolved_pts + prolonged_pts + repeat_pts).clamp(0.0, 15.0));
+    let penalty_persistence =
+        round1((unresolved_pts + prolonged_pts + repeat_pts).clamp(0.0, 15.0));
 
     let total_penalty = penalty_heat + penalty_pests + penalty_hazards + penalty_persistence;
     let score = round1((100.0 - total_penalty).clamp(0.0, 100.0));
@@ -1064,8 +1076,7 @@ pub(crate) fn classify_violation_desc(desc: &str) -> IssueCategories {
         if prev_hot && word.eq_ignore_ascii_case(b"WATER") {
             cats.heat = true;
         }
-        if prev_lead
-            && (word.eq_ignore_ascii_case(b"BASED") || word.eq_ignore_ascii_case(b"PAINT"))
+        if prev_lead && (word.eq_ignore_ascii_case(b"BASED") || word.eq_ignore_ascii_case(b"PAINT"))
         {
             cats.mold_lead = true;
         }
@@ -1562,7 +1573,11 @@ mod tests {
 
         score_db(&mut conn, as_of_date()).unwrap();
         let s = fetch_score(&conn, "2005000020-01");
-        assert_eq!(s.grade, "F", "expected F grade, got {} ({})", s.grade, s.score);
+        assert_eq!(
+            s.grade, "F",
+            "expected F grade, got {} ({})",
+            s.grade, s.score
+        );
         assert!(s.score < 42.0);
         assert_ne!(s.flags & flags::OPEN_C, 0);
         assert_ne!(s.flags & flags::HEAT, 0);
@@ -1622,7 +1637,11 @@ mod tests {
         let still_open = fetch_score(&conn, "3002000002-01");
 
         assert_eq!(resolved.grade, "A");
-        assert!(resolved.score >= 97.0, "old resolved should be >= 97, got {}", resolved.score);
+        assert!(
+            resolved.score >= 97.0,
+            "old resolved should be >= 97, got {}",
+            resolved.score
+        );
         assert!(
             resolved.score > still_open.score + 12.0,
             "still-open old Class C ({}) should score far lower than old resolved ({})",
