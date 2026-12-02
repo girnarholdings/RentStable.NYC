@@ -112,7 +112,7 @@ Unit templates are provided in [`deploy/nyc-rs-refresh.service`](deploy/nyc-rs-r
 ## Roadmap
 
 - [x] **v0.1 — Canonical 5-Borough DHCR + HPD Pipeline & Edge Almanac**: 100% Rust PDF + Socrata ingestion, `BBL -> Building -> Unit` hierarchy, `0–100` Livability Index, and Cloudflare Pages deployment.
-- [ ] **v0.2 — Live Open Listings Matcher (`sync-listings`)**: Invert the join (`Active Public NYC Rental Feeds ⋈ 51,578 Rent-Stabilized BBL/Address Index`) in pure Rust using sanctioned public feeds + NYC Planning GeoSearch BBL resolution, surfacing a one-click **`Has Open Listing`** filter chip alongside building livability grades.
+- [ ] **v0.2 — Live Open Listings Matcher (`sync-listings`)**: Invert the join (`Active Public NYC Rental Feeds ⋈ 51,578 Rent-Stabilized BBL/Address Index`) in pure Rust using sanctioned public feeds + NYC Planning GeoSearch BBL resolution, surfacing a one-click **`Has Open Listing`** filter chip alongside building livability grades — see **[`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)** for the full source probe & design specification.
 
 ---
 
