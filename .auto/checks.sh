@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+DB_PATH="${DB_PATH:-data/nyc_rs.db}"
+DATA_DIR="${DATA_DIR:-web/data}"
+
+echo "[checks] 1/3 running cargo test..."
+cargo test --quiet
+
+echo "[checks] 2/3 verifying SQLite integrity, 5-borough coverage, and score invariants..."
+python3 - "$DB_PATH" <<'PY'
+import math, os, re, sqlite3, sys
+
+db_path = sys.argv[1]
+assert os.path.isfile(db_path), f"SQLite DB not found at {db_path}"
+
+conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+cur = conn.cursor()
+
+# 1. Integrity check
+integrity = cur.execute("PRAGMA integrity_check;").fetchall()
+assert integrity == [("ok",)], f"SQLite integrity check failed: {integrity}"
+
+# 2. All 5 boroughs non-zero across lots, buildings, scores
+for table in ("bbl_lots", "buildings", "building_scores"):
+    rows = dict(cur.execute(f"SELECT borough, COUNT(*) FROM {table} GROUP BY borough").fetchall())
+    for b in (1, 2, 3, 4, 5):
+        cnt = rows.get(b, 0)
+        assert cnt > 0, f"Table {table} has 0 rows for borough {b}"
+
+# 3. Every building is scored
+bldg_count = cur.execute("SELECT COUNT(*) FROM buildings").fetchone()[0]
+score_count = cur.execute("SELECT COUNT(*) FROM building_scores").fetchone()[0]
+assert bldg_count > 0, "buildings table is empty"
+assert score_count == bldg_count, f"score_count ({score_count}) != bldg_count ({bldg_count})"
+
+# 4. Real HPD datasets & unit hierarchy non-zero
+for table in ("hpd_violations", "hpd_complaints", "hpd_bedbugs", "units"):
+    cnt = cur.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    assert cnt > 0, f"Table {table} is empty (expected real NYC Open Data rows)"
+
+# 5. Zero null/empty addresses and valid 10-digit BBLs
+bad_addr = cur.execute(
+    "SELECT COUNT(*) FROM buildings WHERE primary_address IS NULL OR trim(primary_address) = ''"
+).fetchone()[0]
+assert bad_addr == 0, f"Found {bad_addr} buildings with null/empty primary_address"
+
+bad_bbl = cur.execute(
+    "SELECT COUNT(*) FROM bbl_lots WHERE length(bbl) != 10 OR bbl GLOB '*[^0-9]*'"
+).fetchone()[0]
+assert bad_bbl == 0, f"Found {bad_bbl} malformed BBLs"
+
+# 6. Score bounds, no NaN/Inf, valid grades, realistic spread, ranks > 0
+grade_counts = {}
+for (
+    bldg_id, score, grade, p_heat, p_pests, p_haz, p_pers, eff_u, b_rank, c_rank
+) in cur.execute(
+    """SELECT bldg_id, score, grade, penalty_heat, penalty_pests, penalty_hazards,
+              penalty_persistence, effective_units, borough_rank, city_rank
+       FROM building_scores"""
+):
+    for name, val in (
+        ("score", score),
+        ("penalty_heat", p_heat),
+        ("penalty_pests", p_pests),
+        ("penalty_hazards", p_haz),
+        ("penalty_persistence", p_pers),
+    ):
+        assert isinstance(val, (int, float)) and math.isfinite(val), f"{bldg_id}: non-finite {name}={val}"
+    assert 0.0 <= score <= 100.0, f"{bldg_id}: score out of bounds: {score}"
+    assert 0.0 <= p_heat <= 30.0, f"{bldg_id}: penalty_heat out of bounds: {p_heat}"
+    assert 0.0 <= p_pests <= 30.0, f"{bldg_id}: penalty_pests out of bounds: {p_pests}"
+    assert 0.0 <= p_haz <= 25.0, f"{bldg_id}: penalty_hazards out of bounds: {p_haz}"
+    assert 0.0 <= p_pers <= 15.0, f"{bldg_id}: penalty_persistence out of bounds: {p_pers}"
+    assert grade in ("A", "B", "C", "D", "F"), f"{bldg_id}: invalid grade {grade}"
+    assert eff_u > 0, f"{bldg_id}: effective_units must be > 0"
+    assert b_rank > 0 and c_rank > 0, f"{bldg_id}: missing rank ({b_rank}, {c_rank})"
+    grade_counts[grade] = grade_counts.get(grade, 0) + 1
+
+assert len(grade_counts) >= 3, f"Unrealistic grade distribution (need >= 3 grades): {grade_counts}"
+max_share = max(grade_counts.values()) / score_count
+assert max_share < 0.98, f"Suspiciously uniform grade distribution ({max_share:.1%}): {grade_counts}"
+
+print(f"[checks] SQLite OK: {bldg_count} scored buildings, grades={dict(sorted(grade_counts.items()))}")
+PY
+
+echo "[checks] 3/3 verifying exported JSON shards in ${DATA_DIR}..."
+python3 - "$DATA_DIR" <<'PY'
+import json, math, os, sys
+
+data_dir = sys.argv[1]
+
+def strict_loads(path):
+    def reject_const(c):
+        raise ValueError(f"Non-standard JSON constant {c} in {path}")
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f, parse_constant=reject_const)
+
+def detail_bucket_hex(bbl: str) -> str:
+    h = 0x811c9dc5
+    for ch in bbl:
+        h ^= ord(ch)
+        h = (h * 0x01000193) & 0xFFFFFFFF
+    folded = (h ^ (h >> 8) ^ (h >> 16) ^ (h >> 24)) & 0xFF
+    return f"{folded:02x}"
+
+# Verify FNV-1a test vectors match SCHEMA.md
+assert detail_bucket_hex("1015380021") == "51"
+assert detail_bucket_hex("5005950015") == "d6"
+assert detail_bucket_hex("3013610043") == "cc"
+
+meta_path = os.path.join(data_dir, "meta.json")
+assert os.path.isfile(meta_path), f"Missing {meta_path}"
+meta = strict_loads(meta_path)
+
+boros = ("mn", "bx", "bk", "qn", "si")
+assert set(meta["boroughs"].keys()) == set(boros), f"Unexpected boroughs: {meta['boroughs'].keys()}"
+
+expected_cols = [
+    "id", "bbl", "addr", "addr2", "zip", "units", "score",
+    "grade", "flags", "open_c", "heat", "pests", "bedbugs", "lot_bldgs"
+]
+
+total_rows = 0
+all_bbls_in_shards = set()
+
+for code in boros:
+    bmeta = meta["boroughs"][code]
+    assert bmeta["buildings"] > 0, f"Borough {code} has 0 buildings in meta.json"
+    shard_path = os.path.join(data_dir, f"{code}.json")
+    assert os.path.isfile(shard_path), f"Missing {shard_path}"
+    shard = strict_loads(shard_path)
+    assert shard["boro"] == code
+    assert shard["columns"] == expected_cols, f"Column mismatch in {code}.json"
+    rows = shard["rows"]
+    assert len(rows) == bmeta["buildings"], f"Row count mismatch for {code}: {len(rows)} vs {bmeta['buildings']}"
+    total_rows += len(rows)
+    for r in rows:
+        assert isinstance(r, list) and len(r) == 14, f"Bad row len in {code}.json"
+        bldg_id, bbl, addr, addr2, z, units, score, grade, flg, open_c, heat, pests, bedbugs, lot_bldgs = r
+        assert bldg_id and len(bbl) == 10 and bbl.isdigit()
+        assert isinstance(addr, str) and addr.strip() != "", f"Empty addr for {bldg_id}"
+        assert isinstance(score, (int, float)) and 0.0 <= score <= 100.0
+        assert grade in ("A", "B", "C", "D", "F")
+        assert lot_bldgs >= 1
+        all_bbls_in_shards.add(bbl)
+
+assert total_rows == meta["totals"]["buildings"], f"Total row mismatch: {total_rows} vs {meta['totals']['buildings']}"
+
+details_dir = os.path.join(data_dir, "details")
+assert os.path.isdir(details_dir), f"Missing {details_dir}"
+detail_bbls = set()
+detail_bldgs = 0
+for i in range(256):
+    hex_name = f"{i:02x}"
+    p = os.path.join(details_dir, f"{hex_name}.json")
+    assert os.path.isfile(p), f"Missing detail shard {p}"
+    bucket = strict_loads(p)
+    assert isinstance(bucket, dict)
+    for bbl, lot in bucket.items():
+        assert detail_bucket_hex(bbl) == hex_name, f"BBL {bbl} in wrong bucket {hex_name}"
+        assert lot["bbl"] == bbl
+        assert len(lot["buildings"]) >= 1
+        detail_bbls.add(bbl)
+        for b in lot["buildings"]:
+            detail_bldgs += 1
+            assert b["hpd_url"].startswith("https://hpdonline.nyc.gov/"), f"Bad hpd_url: {b['hpd_url']}"
+            assert 0.0 <= b["score"] <= 100.0
+            assert b["grade"] in ("A", "B", "C", "D", "F")
+
+assert detail_bbls == all_bbls_in_shards, (
+    f"BBL mismatch between borough shards ({len(all_bbls_in_shards)}) and detail buckets ({len(detail_bbls)})"
+)
+assert detail_bldgs == total_rows, (
+    f"Building mismatch between borough shards ({total_rows}) and detail buckets ({detail_bldgs})"
+)
+
+print(f"[checks] Shards OK: {total_rows} buildings, {len(detail_bbls)} lots across 5 borough shards & 256 detail buckets")
+PY
+
+echo "[checks] ALL CHECKS PASSED"

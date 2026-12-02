@@ -1,0 +1,35 @@
+[package]
+name = "nyc-rs-index"
+version = "0.1.0"
+edition = "2024"
+description = "100% Rust NYC Rent-Stabilized Building Livability Index pipeline, SQLite store, and Cloudflare Pages shard exporter"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0.105"
+brotli = "9.1.3"
+chrono = { version = "0.4.45", features = ["serde"] }
+clap = { version = "4.6.10", features = ["derive"] }
+csv = "1.4.0"
+flate2 = "1.1.11"
+hex = "0.4.3"
+pdf-inspector = "1.27.1"
+rayon = "1.12.0"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", features = ["blocking", "json", "gzip", "brotli", "stream", "query", "form"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+tiny_http = "0.12.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net"] }
+
+[lints.cargo]
+unused_dependencies = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

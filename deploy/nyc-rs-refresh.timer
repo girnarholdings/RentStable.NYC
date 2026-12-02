@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly timer for NYC Rent-Stabilized Livability Index Refresh
+
+[Timer]
+OnCalendar=Sun *-*-* 05:30:00
+RandomizedDelaySec=15min
+Persistent=true
+Unit=nyc-rs-refresh.service
+
+[Install]
+WantedBy=timers.target

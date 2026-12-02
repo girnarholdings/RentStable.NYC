@@ -1,0 +1,590 @@
+use std::collections::HashSet;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::models::{
+    BblLot, Building, BuildingScore, HpdBedbug, HpdComplaint, HpdViolation, ScrapeRun, UnitRecord,
+};
+
+pub const DEFAULT_DB_PATH: &str = "data/nyc_rs.db";
+
+/// Opens (or creates) the SQLite database in WAL mode with tuned cache/mmap pragmas
+/// and ensures all canonical tables and indexes exist.
+pub fn open_db<P: AsRef<Path>>(path: P) -> Result<Connection> {
+    let path_ref = path.as_ref();
+    if let Some(parent) = path_ref.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create DB directory {}", parent.display()))?;
+    }
+    let conn = Connection::open(path_ref)
+        .with_context(|| format!("failed to open SQLite DB at {}", path_ref.display()))?;
+    configure_pragmas(&conn)?;
+    init_schema(&conn)?;
+    Ok(conn)
+}
+
+/// Opens an initialized in-memory SQLite database (for unit tests).
+pub fn open_in_memory() -> Result<Connection> {
+    let conn = Connection::open_in_memory().context("failed to open in-memory SQLite DB")?;
+    configure_pragmas(&conn)?;
+    init_schema(&conn)?;
+    Ok(conn)
+}
+
+fn configure_pragmas(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA foreign_keys = ON;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -65536;
+         PRAGMA mmap_size = 268435456;
+         PRAGMA busy_timeout = 10000;",
+    )
+    .context("failed to configure SQLite pragmas")?;
+    Ok(())
+}
+
+/// Creates all 8 canonical tables and supporting indexes idempotently.
+pub fn init_schema(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS bbl_lots (
+            bbl                 TEXT PRIMARY KEY CHECK (length(bbl) = 10),
+            borough             INTEGER NOT NULL CHECK (borough BETWEEN 1 AND 5),
+            block               INTEGER NOT NULL CHECK (block > 0),
+            lot                 INTEGER NOT NULL CHECK (lot > 0),
+            zipcode             TEXT NOT NULL,
+            city                TEXT NOT NULL,
+            dhcr_building_count INTEGER NOT NULL DEFAULT 1,
+            pluto_units_res     INTEGER,
+            pluto_units_total   INTEGER,
+            year_built          INTEGER,
+            owner_name          TEXT,
+            updated_at          TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS buildings (
+            bldg_id             TEXT PRIMARY KEY,
+            bbl                 TEXT NOT NULL REFERENCES bbl_lots(bbl) ON DELETE CASCADE,
+            borough             INTEGER NOT NULL CHECK (borough BETWEEN 1 AND 5),
+            hpd_building_id     INTEGER,
+            bin                 TEXT,
+            house_num1          TEXT NOT NULL,
+            street1             TEXT NOT NULL,
+            primary_address     TEXT NOT NULL,
+            secondary_address   TEXT,
+            zipcode             TEXT NOT NULL,
+            status1             TEXT NOT NULL,
+            status2             TEXT,
+            status3             TEXT,
+            status_flags        INTEGER NOT NULL DEFAULT 0,
+            residential_units   INTEGER,
+            stories             INTEGER,
+            year_built          INTEGER,
+            owner_name          TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS units (
+            bldg_id               TEXT NOT NULL REFERENCES buildings(bldg_id) ON DELETE CASCADE,
+            unit_number           TEXT NOT NULL,
+            bbl                   TEXT NOT NULL REFERENCES bbl_lots(bbl) ON DELETE CASCADE,
+            story                 TEXT,
+            violation_count       INTEGER NOT NULL DEFAULT 0,
+            open_violation_count  INTEGER NOT NULL DEFAULT 0,
+            class_c_count         INTEGER NOT NULL DEFAULT 0,
+            complaint_count       INTEGER NOT NULL DEFAULT 0,
+            heat_complaint_count  INTEGER NOT NULL DEFAULT 0,
+            pest_complaint_count  INTEGER NOT NULL DEFAULT 0,
+            mold_leak_count       INTEGER NOT NULL DEFAULT 0,
+            last_event_date       TEXT,
+            issue_flags           INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (bldg_id, unit_number)
+        );
+
+        CREATE TABLE IF NOT EXISTS hpd_violations (
+            violation_id             INTEGER PRIMARY KEY,
+            bbl                      TEXT NOT NULL REFERENCES bbl_lots(bbl) ON DELETE CASCADE,
+            bldg_id                  TEXT REFERENCES buildings(bldg_id) ON DELETE SET NULL,
+            hpd_building_id          INTEGER,
+            apartment                TEXT,
+            story                    TEXT,
+            class                    TEXT NOT NULL,
+            inspection_date          TEXT,
+            approved_date            TEXT,
+            nov_issued_date          TEXT,
+            original_correct_by_date TEXT,
+            status                   TEXT NOT NULL,
+            current_status           TEXT,
+            current_status_date      TEXT,
+            rent_impairing           INTEGER NOT NULL DEFAULT 0,
+            nov_description          TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS hpd_complaints (
+            problem_id          INTEGER PRIMARY KEY,
+            complaint_id        INTEGER NOT NULL,
+            bbl                 TEXT NOT NULL REFERENCES bbl_lots(bbl) ON DELETE CASCADE,
+            bldg_id             TEXT REFERENCES buildings(bldg_id) ON DELETE SET NULL,
+            hpd_building_id     INTEGER,
+            apartment           TEXT,
+            unit_type           TEXT,
+            urgency_type        TEXT,
+            major_category      TEXT NOT NULL,
+            minor_category      TEXT,
+            problem_code        TEXT,
+            received_date       TEXT NOT NULL,
+            status              TEXT NOT NULL,
+            status_date         TEXT,
+            status_description  TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS hpd_bedbugs (
+            bedbug_key          TEXT PRIMARY KEY,
+            bbl                 TEXT NOT NULL REFERENCES bbl_lots(bbl) ON DELETE CASCADE,
+            bldg_id             TEXT REFERENCES buildings(bldg_id) ON DELETE SET NULL,
+            hpd_building_id     INTEGER,
+            dwelling_units      INTEGER,
+            infested_units      INTEGER NOT NULL DEFAULT 0,
+            eradicated_units    INTEGER NOT NULL DEFAULT 0,
+            reinfested_units    INTEGER NOT NULL DEFAULT 0,
+            filing_date         TEXT,
+            period_start        TEXT NOT NULL,
+            period_end          TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS building_scores (
+            bldg_id                 TEXT PRIMARY KEY REFERENCES buildings(bldg_id) ON DELETE CASCADE,
+            bbl                     TEXT NOT NULL REFERENCES bbl_lots(bbl) ON DELETE CASCADE,
+            borough                 INTEGER NOT NULL CHECK (borough BETWEEN 1 AND 5),
+            effective_units         INTEGER NOT NULL CHECK (effective_units > 0),
+            score                   REAL NOT NULL CHECK (score >= 0.0 AND score <= 100.0),
+            grade                   TEXT NOT NULL CHECK (grade IN ('A', 'B', 'C', 'D', 'F')),
+            penalty_heat            REAL NOT NULL DEFAULT 0.0,
+            penalty_pests           REAL NOT NULL DEFAULT 0.0,
+            penalty_hazards         REAL NOT NULL DEFAULT 0.0,
+            penalty_persistence     REAL NOT NULL DEFAULT 0.0,
+            open_a                  INTEGER NOT NULL DEFAULT 0,
+            open_b                  INTEGER NOT NULL DEFAULT 0,
+            open_c                  INTEGER NOT NULL DEFAULT 0,
+            total_violations        INTEGER NOT NULL DEFAULT 0,
+            heat_complaints_recent  INTEGER NOT NULL DEFAULT 0,
+            pest_complaints_recent  INTEGER NOT NULL DEFAULT 0,
+            mold_complaints_recent  INTEGER NOT NULL DEFAULT 0,
+            total_complaints        INTEGER NOT NULL DEFAULT 0,
+            bedbug_infested_units   INTEGER NOT NULL DEFAULT 0,
+            flags                   INTEGER NOT NULL DEFAULT 0,
+            borough_rank            INTEGER NOT NULL DEFAULT 0,
+            city_rank               INTEGER NOT NULL DEFAULT 0,
+            scored_at               TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS scrape_runs (
+            run_key      TEXT PRIMARY KEY,
+            source_url   TEXT NOT NULL,
+            sha256       TEXT,
+            row_count    INTEGER NOT NULL DEFAULT 0,
+            status       TEXT NOT NULL,
+            finished_at  TEXT NOT NULL,
+            notes        TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_bbl_lots_borough ON bbl_lots(borough);
+        CREATE INDEX IF NOT EXISTS idx_buildings_bbl ON buildings(bbl);
+        CREATE INDEX IF NOT EXISTS idx_buildings_borough ON buildings(borough);
+        CREATE INDEX IF NOT EXISTS idx_buildings_hpd_id ON buildings(hpd_building_id) WHERE hpd_building_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_units_bbl ON units(bbl);
+        CREATE INDEX IF NOT EXISTS idx_units_bldg ON units(bldg_id);
+        CREATE INDEX IF NOT EXISTS idx_violations_bbl ON hpd_violations(bbl);
+        CREATE INDEX IF NOT EXISTS idx_violations_bldg ON hpd_violations(bldg_id);
+        CREATE INDEX IF NOT EXISTS idx_violations_status_class ON hpd_violations(status, class);
+        CREATE INDEX IF NOT EXISTS idx_complaints_bbl ON hpd_complaints(bbl);
+        CREATE INDEX IF NOT EXISTS idx_complaints_bldg ON hpd_complaints(bldg_id);
+        CREATE INDEX IF NOT EXISTS idx_complaints_date ON hpd_complaints(received_date);
+        CREATE INDEX IF NOT EXISTS idx_bedbugs_bbl ON hpd_bedbugs(bbl);
+        CREATE INDEX IF NOT EXISTS idx_scores_borough_score ON building_scores(borough, score DESC);
+        CREATE INDEX IF NOT EXISTS idx_scores_score ON building_scores(score DESC);",
+    )
+    .context("failed to initialize SQLite schema")?;
+    Ok(())
+}
+
+/// Returns the recorded SHA-256 digest for `run_key` if its last run succeeded (`status = 'ok'`).
+pub fn get_scrape_sha256(conn: &Connection, run_key: &str) -> Result<Option<String>> {
+    let sha: Option<Option<String>> = conn
+        .query_row(
+            "SELECT sha256 FROM scrape_runs WHERE run_key = ?1 AND status = 'ok'",
+            params![run_key],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(sha.flatten())
+}
+
+/// Upserts a provenance record in `scrape_runs`.
+pub fn record_scrape_run(conn: &Connection, run: &ScrapeRun) -> Result<()> {
+    conn.execute(
+        "INSERT INTO scrape_runs (run_key, source_url, sha256, row_count, status, finished_at, notes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(run_key) DO UPDATE SET
+            source_url  = excluded.source_url,
+            sha256      = excluded.sha256,
+            row_count   = excluded.row_count,
+            status      = excluded.status,
+            finished_at = excluded.finished_at,
+            notes       = excluded.notes",
+        params![
+            run.run_key,
+            run.source_url,
+            run.sha256,
+            run.row_count as i64,
+            run.status,
+            run.finished_at,
+            run.notes,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Loads all canonical 10-digit rent-stabilized BBLs into a `HashSet<String>` for fast O(1) stream filtering.
+pub fn load_all_bbls(conn: &Connection) -> Result<HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT bbl FROM bbl_lots")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    let mut set = HashSet::with_capacity(50_000);
+    for r in rows {
+        set.insert(r?);
+    }
+    Ok(set)
+}
+
+/// Batch-upserts DHCR `bbl_lots` and `buildings` for a borough inside a single transaction,
+/// preserving any previously enriched HPD/PLUTO metadata when `excluded` fields are NULL.
+pub fn upsert_dhcr_borough(
+    conn: &mut Connection,
+    lots: &[BblLot],
+    buildings: &[Building],
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut lot_stmt = tx.prepare_cached(
+            "INSERT INTO bbl_lots (
+                bbl, borough, block, lot, zipcode, city, dhcr_building_count,
+                pluto_units_res, pluto_units_total, year_built, owner_name, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(bbl) DO UPDATE SET
+                zipcode             = excluded.zipcode,
+                city                = excluded.city,
+                dhcr_building_count = excluded.dhcr_building_count,
+                pluto_units_res     = COALESCE(excluded.pluto_units_res, bbl_lots.pluto_units_res),
+                pluto_units_total   = COALESCE(excluded.pluto_units_total, bbl_lots.pluto_units_total),
+                year_built          = COALESCE(excluded.year_built, bbl_lots.year_built),
+                owner_name          = COALESCE(excluded.owner_name, bbl_lots.owner_name),
+                updated_at          = excluded.updated_at",
+        )?;
+        for l in lots {
+            lot_stmt.execute(params![
+                l.bbl,
+                l.borough,
+                l.block,
+                l.lot,
+                l.zipcode,
+                l.city,
+                l.dhcr_building_count,
+                l.pluto_units_res,
+                l.pluto_units_total,
+                l.year_built,
+                l.owner_name,
+                l.updated_at,
+            ])?;
+        }
+
+        let mut bldg_stmt = tx.prepare_cached(
+            "INSERT INTO buildings (
+                bldg_id, bbl, borough, hpd_building_id, bin, house_num1, street1,
+                primary_address, secondary_address, zipcode, status1, status2, status3,
+                status_flags, residential_units, stories, year_built, owner_name
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+             ON CONFLICT(bldg_id) DO UPDATE SET
+                bbl               = excluded.bbl,
+                borough           = excluded.borough,
+                house_num1        = excluded.house_num1,
+                street1           = excluded.street1,
+                primary_address   = excluded.primary_address,
+                secondary_address = excluded.secondary_address,
+                zipcode           = excluded.zipcode,
+                status1           = excluded.status1,
+                status2           = excluded.status2,
+                status3           = excluded.status3,
+                status_flags      = excluded.status_flags,
+                hpd_building_id   = COALESCE(excluded.hpd_building_id, buildings.hpd_building_id),
+                bin               = COALESCE(excluded.bin, buildings.bin),
+                residential_units = COALESCE(excluded.residential_units, buildings.residential_units),
+                stories           = COALESCE(excluded.stories, buildings.stories),
+                year_built        = COALESCE(excluded.year_built, buildings.year_built),
+                owner_name        = COALESCE(excluded.owner_name, buildings.owner_name)",
+        )?;
+        for b in buildings {
+            bldg_stmt.execute(params![
+                b.bldg_id,
+                b.bbl,
+                b.borough,
+                b.hpd_building_id,
+                b.bin,
+                b.house_num1,
+                b.street1,
+                b.primary_address,
+                b.secondary_address,
+                b.zipcode,
+                b.status1,
+                b.status2,
+                b.status3,
+                b.status_flags,
+                b.residential_units,
+                b.stories,
+                b.year_built,
+                b.owner_name,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Batch-upserts `hpd_violations` inside a single transaction.
+pub fn upsert_violations_batch(conn: &mut Connection, rows: &[HpdViolation]) -> Result<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT OR REPLACE INTO hpd_violations (
+                violation_id, bbl, bldg_id, hpd_building_id, apartment, story, class,
+                inspection_date, approved_date, nov_issued_date, original_correct_by_date,
+                status, current_status, current_status_date, rent_impairing, nov_description
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        )?;
+        for v in rows {
+            stmt.execute(params![
+                v.violation_id,
+                v.bbl,
+                v.bldg_id,
+                v.hpd_building_id,
+                v.apartment,
+                v.story,
+                v.class,
+                v.inspection_date,
+                v.approved_date,
+                v.nov_issued_date,
+                v.original_correct_by_date,
+                v.status,
+                v.current_status,
+                v.current_status_date,
+                i32::from(v.rent_impairing),
+                v.nov_description,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Batch-upserts `hpd_complaints` inside a single transaction.
+pub fn upsert_complaints_batch(conn: &mut Connection, rows: &[HpdComplaint]) -> Result<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT OR REPLACE INTO hpd_complaints (
+                problem_id, complaint_id, bbl, bldg_id, hpd_building_id, apartment,
+                unit_type, urgency_type, major_category, minor_category, problem_code,
+                received_date, status, status_date, status_description
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        )?;
+        for c in rows {
+            stmt.execute(params![
+                c.problem_id,
+                c.complaint_id,
+                c.bbl,
+                c.bldg_id,
+                c.hpd_building_id,
+                c.apartment,
+                c.unit_type,
+                c.urgency_type,
+                c.major_category,
+                c.minor_category,
+                c.problem_code,
+                c.received_date,
+                c.status,
+                c.status_date,
+                c.status_description,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Batch-upserts `hpd_bedbugs` inside a single transaction.
+pub fn upsert_bedbugs_batch(conn: &mut Connection, rows: &[HpdBedbug]) -> Result<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT OR REPLACE INTO hpd_bedbugs (
+                bedbug_key, bbl, bldg_id, hpd_building_id, dwelling_units,
+                infested_units, eradicated_units, reinfested_units,
+                filing_date, period_start, period_end
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        )?;
+        for b in rows {
+            stmt.execute(params![
+                b.bedbug_key,
+                b.bbl,
+                b.bldg_id,
+                b.hpd_building_id,
+                b.dwelling_units,
+                b.infested_units,
+                b.eradicated_units,
+                b.reinfested_units,
+                b.filing_date,
+                b.period_start,
+                b.period_end,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Batch-upserts `units` inside a single transaction.
+pub fn upsert_units_batch(conn: &mut Connection, rows: &[UnitRecord]) -> Result<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT OR REPLACE INTO units (
+                bldg_id, unit_number, bbl, story, violation_count, open_violation_count,
+                class_c_count, complaint_count, heat_complaint_count, pest_complaint_count,
+                mold_leak_count, last_event_date, issue_flags
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        )?;
+        for u in rows {
+            stmt.execute(params![
+                u.bldg_id,
+                u.unit_number,
+                u.bbl,
+                u.story,
+                u.violation_count,
+                u.open_violation_count,
+                u.class_c_count,
+                u.complaint_count,
+                u.heat_complaint_count,
+                u.pest_complaint_count,
+                u.mold_leak_count,
+                u.last_event_date,
+                u.issue_flags,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Batch-upserts `building_scores` inside a single transaction.
+pub fn upsert_scores_batch(conn: &mut Connection, rows: &[BuildingScore]) -> Result<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT OR REPLACE INTO building_scores (
+                bldg_id, bbl, borough, effective_units, score, grade,
+                penalty_heat, penalty_pests, penalty_hazards, penalty_persistence,
+                open_a, open_b, open_c, total_violations,
+                heat_complaints_recent, pest_complaints_recent, mold_complaints_recent,
+                total_complaints, bedbug_infested_units, flags,
+                borough_rank, city_rank, scored_at
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6,
+                ?7, ?8, ?9, ?10,
+                ?11, ?12, ?13, ?14,
+                ?15, ?16, ?17,
+                ?18, ?19, ?20,
+                ?21, ?22, ?23
+             )",
+        )?;
+        for s in rows {
+            stmt.execute(params![
+                s.bldg_id,
+                s.bbl,
+                s.borough,
+                s.effective_units,
+                s.score,
+                s.grade,
+                s.penalty_heat,
+                s.penalty_pests,
+                s.penalty_hazards,
+                s.penalty_persistence,
+                s.open_a,
+                s.open_b,
+                s.open_c,
+                s.total_violations,
+                s.heat_complaints_recent,
+                s.pest_complaints_recent,
+                s.mold_complaints_recent,
+                s.total_complaints,
+                s.bedbug_infested_units,
+                s.flags,
+                s.borough_rank,
+                s.city_rank,
+                s.scored_at,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_schema_init_and_roundtrip() -> Result<()> {
+        let mut conn = open_in_memory()?;
+        let lot = BblLot {
+            bbl: "5005950015".to_string(),
+            borough: 5,
+            block: 595,
+            lot: 15,
+            zipcode: "10301".to_string(),
+            city: "STATEN ISLAND".to_string(),
+            dhcr_building_count: 2,
+            pluto_units_res: Some(24),
+            pluto_units_total: Some(24),
+            year_built: Some(1952),
+            owner_name: Some("ARLO GARDENS LLC".to_string()),
+            updated_at: "2026-12-02T00:00:00Z".to_string(),
+        };
+        let b1 = Building {
+            bldg_id: "5005950015-01".to_string(),
+            bbl: "5005950015".to_string(),
+            borough: 5,
+            hpd_building_id: None,
+            bin: None,
+            house_num1: "6 TO 14".to_string(),
+            street1: "ARLO RD".to_string(),
+            primary_address: "6 TO 14 ARLO RD".to_string(),
+            secondary_address: None,
+            zipcode: "10301".to_string(),
+            status1: "MULTIPLE DWELLING A".to_string(),
+            status2: Some("GARDEN COMPLEX".to_string()),
+            status3: None,
+            status_flags: 256,
+            residential_units: Some(12),
+            stories: Some(2),
+            year_built: Some(1952),
+            owner_name: None,
+        };
+        upsert_dhcr_borough(&mut conn, &[lot], &[b1])?;
+        let bbls = load_all_bbls(&conn)?;
+        assert!(bbls.contains("5005950015"));
+        Ok(())
+    }
+}
