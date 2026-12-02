@@ -12,8 +12,8 @@ use crate::db;
 use crate::models::{
     AggregateStats, ApartmentDetail, BOROUGH_SHARD_COLUMNS, BedbugSummary, Borough, BoroughRow,
     BoroughShard, BoroughSummary, BuildingDetail, ComplaintSummary, DetailShardMap, GradeCounts,
-    IssueCounts, LeaderboardEntry, LotDetail, MetaFile, ScoreBreakdown, ViolationSummary,
-    detail_bucket_hex, flags, make_hpd_url,
+    IssueCounts, LeaderboardEntry, LotDetail, MetaFile, OpenListingDetail, ScoreBreakdown,
+    ViolationSummary, detail_bucket_hex, flags, make_hpd_url,
 };
 use crate::scoring::{
     BldgLookup, col_str, compute_pk_ranges, is_status_open, open_readonly_wal, parse_bbl_u64,
@@ -23,6 +23,7 @@ const MAX_APARTMENTS_PER_BLDG: usize = 12;
 const MAX_VIOLATIONS_PER_BLDG: usize = 6;
 const MAX_COMPLAINTS_PER_BLDG: usize = 6;
 const MAX_BEDBUGS_PER_BLDG: usize = 2;
+const MAX_LISTINGS_PER_BLDG: usize = 40;
 const MAX_VIOLATION_DESC_CHARS: usize = 100;
 const LEADERBOARD_LIMIT: usize = 20;
 
@@ -396,6 +397,30 @@ fn export_db_impl(
         (a, v, c, b)
     };
 
+    // 6b. Load active open listings per building and synchronize HAS_OPEN_LISTING flag bit
+    let mut listings_per_bldg: Vec<Vec<OpenListingDetail>> = vec![Vec::new(); n];
+    let mut raw_listing_counts: Vec<usize> = vec![0; n];
+    {
+        let active_by_bldg = db::load_active_listings_by_bldg(conn)?;
+        for (bldg_id, list) in active_by_bldg {
+            if let Some(&idx) = lookup.by_bldg_id.get(&bldg_id) {
+                raw_listing_counts[idx] = list.len();
+                listings_per_bldg[idx] = list
+                    .iter()
+                    .take(MAX_LISTINGS_PER_BLDG)
+                    .map(OpenListingDetail::from)
+                    .collect();
+            }
+        }
+    }
+    for (idx, b) in bldgs.iter_mut().enumerate() {
+        if raw_listing_counts[idx] > 0 {
+            b.flags |= flags::HAS_OPEN_LISTING;
+        } else {
+            b.flags &= !flags::HAS_OPEN_LISTING;
+        }
+    }
+
     // 7. Build MetaFile + 5 BoroughShards
     let mut boro_indices: [Vec<usize>; 6] = Default::default();
     for (idx, b) in bldgs.iter().enumerate() {
@@ -431,6 +456,8 @@ fn export_db_impl(
         let mut heat_bldgs: u32 = 0;
         let mut pest_bldgs: u32 = 0;
         let mut bedbug_bldgs: u32 = 0;
+        let mut boro_open_listings: usize = 0;
+        let mut boro_bldgs_with_listings: usize = 0;
 
         for &idx in indices.iter() {
             let b = &bldgs[idx];
@@ -447,6 +474,10 @@ fn export_db_impl(
             }
             if b.flags & flags::BEDBUGS != 0 {
                 bedbug_bldgs += 1;
+            }
+            if raw_listing_counts[idx] > 0 {
+                boro_open_listings += raw_listing_counts[idx];
+                boro_bldgs_with_listings += 1;
             }
             match b.grade.as_str() {
                 "A" => grades.a += 1,
@@ -542,6 +573,8 @@ fn export_db_impl(
         total_stats.heat_buildings += heat_bldgs;
         total_stats.pest_buildings += pest_bldgs;
         total_stats.bedbug_buildings += bedbug_bldgs;
+        total_stats.open_listings_count += boro_open_listings;
+        total_stats.buildings_with_listings += boro_bldgs_with_listings;
 
         boroughs_meta.insert(
             boro.code().to_string(),
@@ -560,6 +593,8 @@ fn export_db_impl(
                 heat_buildings: heat_bldgs,
                 pest_buildings: pest_bldgs,
                 bedbug_buildings: bedbug_bldgs,
+                open_listings_count: boro_open_listings,
+                buildings_with_listings: boro_bldgs_with_listings,
                 top_buildings,
                 worst_buildings,
             },
@@ -603,6 +638,7 @@ fn export_db_impl(
 
         for &idx in indices {
             let b = &bldgs[idx];
+            let open_listings = std::mem::take(&mut listings_per_bldg[idx]);
             let apartments = std::mem::take(&mut apartments_per_bldg[idx])
                 .into_iter()
                 .map(|r| r.detail)
@@ -651,6 +687,7 @@ fn export_db_impl(
                     mold_recent: b.mold_recent,
                     bedbug_infested_units: b.bedbug_infested,
                 },
+                open_listings,
                 apartments,
                 recent_violations,
                 recent_complaints,
@@ -1267,6 +1304,28 @@ mod tests {
             }],
         )
         .unwrap();
+        db::upsert_open_listings_for_source(
+            &mut conn,
+            "housing_connect",
+            &[crate::models::OpenListing {
+                listing_id: "hc-3600".into(),
+                source: "housing_connect".into(),
+                listing_type: "lottery".into(),
+                bbl: "1015380021".into(),
+                bldg_id: "1015380021-01".into(),
+                address: "235 EAST 92 ST".into(),
+                unit: Some("4A".into()),
+                bedrooms: Some(1.0),
+                monthly_rent: Some(2450),
+                summary: Some("1 BR · 130% AMI".into()),
+                url: "https://housingconnect.nyc.gov/PublicWeb/details/3600".into(),
+                deadline: Some("2026-12-31".into()),
+                first_seen_at: "2026-12-02T00:00:00Z".into(),
+                last_seen_at: "2026-12-02T00:00:00Z".into(),
+                is_active: true,
+            }],
+        )
+        .unwrap();
 
         score_db(&mut conn, NaiveDate::from_ymd_opt(2026, 12, 2).unwrap()).unwrap();
 
@@ -1279,13 +1338,18 @@ mod tests {
         let meta: MetaFile =
             serde_json::from_slice(&fs::read(tmp.join("meta.json")).unwrap()).unwrap();
         assert_eq!(meta.totals.buildings, 1);
+        assert_eq!(meta.totals.open_listings_count, 1);
+        assert_eq!(meta.totals.buildings_with_listings, 1);
         assert_eq!(meta.boroughs["mn"].buildings, 1);
+        assert_eq!(meta.boroughs["mn"].open_listings_count, 1);
+        assert_eq!(meta.boroughs["mn"].buildings_with_listings, 1);
 
         let mn: BoroughShard =
             serde_json::from_slice(&fs::read(tmp.join("mn.json")).unwrap()).unwrap();
         assert_eq!(mn.rows.len(), 1);
         assert_eq!(mn.rows[0].0, "1015380021-01");
         assert_eq!(mn.rows[0].5, 48);
+        assert_ne!(mn.rows[0].8 & flags::HAS_OPEN_LISTING, 0);
 
         let bucket_hex = detail_bucket_hex("1015380021");
         assert_eq!(bucket_hex, "51");
@@ -1300,6 +1364,9 @@ mod tests {
             bd.hpd_url,
             "https://hpdonline.nyc.gov/hpdonline/building/1065/overview"
         );
+        assert_eq!(bd.open_listings.len(), 1);
+        assert_eq!(bd.open_listings[0].source, "housing_connect");
+        assert_eq!(bd.open_listings[0].rent, Some(2450));
         assert_eq!(bd.apartments.len(), 1);
         assert_eq!(bd.recent_violations[0].date.as_deref(), Some("2026-11-12"));
         assert_eq!(bd.recent_complaints[0].date, "2026-11-28");

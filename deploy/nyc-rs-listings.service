@@ -1,0 +1,27 @@
+[Unit]
+Description=RentStable.NYC 6-Hour Open Apartment Listings Sync, ScoreFlag Update & Shard Export
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=kt
+Group=kt
+WorkingDirectory=/home/kt/projects/nyc-rs-index
+ExecStart=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index sync-listings
+ExecStartPost=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index score
+ExecStartPost=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index export
+# Optional Cloudflare Pages deploy once automated credentials are wired:
+# ExecStartPost=/usr/bin/env wrangler pages deploy web --project-name nyc-rs-index
+SuccessExitStatus=75
+Nice=10
+MemoryHigh=2G
+MemoryMax=4G
+TimeoutStartSec=10min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/home/kt/projects/nyc-rs-index/data /home/kt/projects/nyc-rs-index/web
+
+[Install]
+WantedBy=multi-user.target

@@ -1,19 +1,20 @@
 # RentStable.NYC
 
-**The NYC Rent-Stabilized Building Livability Index — 51,578 buildings across all 5 boroughs graded `A`–`F` (`0`–`100`) on how it actually feels to live there.**
+**The NYC Rent-Stabilized Building Livability Index — 51,578 buildings across all 5 boroughs graded `A`–`F` (`0`–`100`) on how it actually feels to live there, with live rent-stabilized apartment availability matching.**
 
-[![Live Almanac](https://img.shields.io/badge/Live-nyc--rs--index.pages.dev-0f766e?style=flat-square)](https://nyc-rs-index.pages.dev)
+[![Cloudflare Pages](https://img.shields.io/badge/Live%20Edge-nyc--rs--index.pages.dev-0f766e?style=flat-square&logo=cloudflare)](https://nyc-rs-index.pages.dev)
+[![GitHub Pages](https://img.shields.io/badge/Mirror-girnarholdings.github.io%2FRentStable.NYC-1e293b?style=flat-square&logo=github)](https://girnarholdings.github.io/RentStable.NYC/)
 [![CI](https://img.shields.io/github/actions/workflow/status/girnarholdings/RentStable.NYC/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/girnarholdings/RentStable.NYC/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-100%25%20Edition%202024-b45309?style=flat-square&logo=rust)](Cargo.toml)
 [![SQLite](https://img.shields.io/badge/Store-SQLite%20WAL-1d4ed8?style=flat-square&logo=sqlite)](SCHEMA.md)
-[![Cloudflare Pages](https://img.shields.io/badge/Edge-Cloudflare%20Pages-f97316?style=flat-square&logo=cloudflare)](https://nyc-rs-index.pages.dev)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 [![RentStable.NYC — 51,578 NYC Rent-Stabilized Buildings Graded A–F](web/og-card.svg)](https://nyc-rs-index.pages.dev)
 
-**Live Dashboard:** **[https://nyc-rs-index.pages.dev](https://nyc-rs-index.pages.dev)**
+- **Primary Live Dashboard (Cloudflare Pages):** **[https://nyc-rs-index.pages.dev](https://nyc-rs-index.pages.dev/)**
+- **GitHub Pages Live Mirror:** **[https://girnarholdings.github.io/RentStable.NYC/](https://girnarholdings.github.io/RentStable.NYC/)**
 
-RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-Stabilized Building Lists directly from PDF in pure Rust ([`firecrawl/pdf-inspector`](https://github.com/firecrawl/pdf-inspector)), cross-links **8.1M+ official NYC HPD violations, 311 housing complaints, bedbug filings, and PLUTO tax-lot records** into a normalized SQLite WAL database, computes a transparent per-unit Livability Score, and exports ultra-compact Brotli-friendly JSON shards served instantaneously from Cloudflare Pages with zero frontend framework bloat.
+RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-Stabilized Building Lists directly from PDF in pure Rust ([`firecrawl/pdf-inspector`](https://github.com/firecrawl/pdf-inspector)), cross-links **8.1M+ official NYC HPD violations, 311 housing complaints, bedbug filings, and PLUTO tax-lot records** plus **live Tier 1 rent-stabilized apartment listings** into a normalized SQLite WAL database, computes a transparent per-unit Livability Score, and exports ultra-compact Brotli-friendly JSON shards served instantaneously with zero frontend framework bloat.
 
 ---
 
@@ -29,6 +30,16 @@ RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-St
 | **All NYC** | **48,021** | **51,578** | **1,572,209** | **493,732** | **4,016,862** | **3,790,930** | **304,189** | **70.3** | **`16,356` / `7,085` / `7,117` / `7,418` / `13,602`** |
 
 *Includes **1,259 multi-building tax lots** (garden complexes, multi-address corner structures, and campus developments) modeled cleanly through a three-tier `Parent BBL -> Sub-Parent Building -> Child Apartment` hierarchy.*
+
+---
+
+## Live Open Listings Matcher (`sync-listings` — v0.2)
+
+Instead of querying 51,578 buildings one-by-one, [`src/listings.rs`](src/listings.rs) **inverts the join** in pure Rust (`Active Public NYC Feeds ⋈ 51,578 RS Address/BBL Index`) using strictly sanctioned, non-bot-gated endpoints:
+
+- **`O(1)` In-Memory NYC Address Index (`200 ms` build)**: Indexes `79,241` canonicalized address keys across `48,021` tax lots — handling `"X TO Y"` house-number ranges (`5,631` buildings), Queens hyphenated + compact forms (`9,402` buildings), corner `secondary_address` lots (`1,721` buildings), street ordinals, and NYC avenue aliases (`AVENUE OF THE AMERICAS` ↔ `6 AVE`, `CPW`, etc.) with **NYC Planning GeoSearch v2** fallback cached permanently in SQLite `geocode_cache`.
+- **Tier 1 Live Connectors**: Official NYC Open Data Housing Connect active lotteries (`vy5i-a666` ⋈ `nibs-na6y`) plus direct rent-stabilized portfolio feeds (Beam Living / StuyTown / Peter Cooper Village / 8 Spruce / Parker Towers, Brodsky Organization, etc.) — currently matching **198 active open listings across 80 rent-stabilized buildings** in **`7.05 s`** without distorting livability grades.
+- **Instant UI Filtering**: Rides inside bit `10` (`HAS_OPEN_LISTING = 1024`) of the compact `u16` `BoroughRow` bitmask for `<1 ms` client filtering (`?filter=open_listings`) with unit, bedroom, rent, deadline, and direct `View Listing ↗` links inside the Inspector Drawer. Full source audit in **[`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)**.
 
 ---
 
@@ -53,12 +64,13 @@ Every building starts at **`100.0`** and loses points across four saturating (`1
 
 ```mermaid
 flowchart LR
-    PDF["DHCR 5-Borough PDFs<br/>(pdf-inspector X-coord parser)"] --> DB[("SQLite WAL Store<br/>48k BBLs · 51.5k Bldgs · 494k Apts<br/>8.1M HPD Records")]
+    PDF["DHCR 5-Borough PDFs<br/>(pdf-inspector X-coord parser)"] --> DB[("SQLite WAL Store<br/>48k BBLs · 51.5k Bldgs · 494k Apts<br/>8.1M HPD · Open Listings")]
     HPD["NYC Open Data Socrata CSVs<br/>(kj4p-ruqc · 64uk-42ks · wvxf-dwi5<br/>ygpa-z7cr · wz6d-d3jb)"] --> DB
-    DB --> SCORE["Parallel Rayon Scorer<br/>(src/scoring.rs · 1.93s)"]
+    LIST["Tier 1 Public Listing Feeds<br/>(Housing Connect + RS Portals<br/>+ GeoSearch Cache)"] --> DB
+    DB --> SCORE["Parallel Rayon Scorer<br/>(src/scoring.rs)"]
     SCORE --> DB
-    DB --> EXPORT["Edge Shard Exporter<br/>(src/export.rs · 3.39s)"]
-    EXPORT --> SHARDS["Cloudflare Pages Static Edge<br/>meta.json + 5 Borough Tuples<br/>+ 256 FNV-1a Detail Buckets"]
+    DB --> EXPORT["Edge Shard Exporter<br/>(src/export.rs · 3.38s)"]
+    EXPORT --> SHARDS["Cloudflare Pages + GitHub Pages<br/>meta.json + 5 Borough Tuples<br/>+ 256 FNV-1a Detail Buckets"]
     SHARDS --> UI["Zero-Dependency Web Almanac<br/>60fps Virtual Table · 1-6ms Search"]
 ```
 
@@ -66,10 +78,10 @@ flowchart LR
 
 - **`#!forbid(unsafe_code)` 100% Rust** — zero Python, zero `pdftotext`/Poppler wrappers, zero runtime JS dependencies.
 - **5-Borough PDF Extraction (`sync-dhcr`)**: **`3.17 s`** across all 5 DHCR PDFs using `pdf_inspector::extract_text_with_positions` + `rayon` with SHA-256 change detection.
-- **Full-Database Scoring (`score`)**: **`1.93 s`** across `51,578` buildings and `8.6M` relational rows via parallel read-only WAL scans (`11.1×` faster than baseline `21.46 s`).
-- **Shard Generation (`export`)**: **`3.39 s`** for `meta.json` + 5 positional-tuple borough shards + 256 FNV-1a detail buckets (`4.6×` faster than baseline `15.47 s`).
-- **Edge Wire Footprint (Brotli)**: **`834 KB`** for *all 5 boroughs combined* (largest shard `bk.json` = **`287 KB`**), **`5.8 KB`** `meta.json`, and **`~67 KB`** average (`86 KB` max) per 2-hex detail bucket.
-- **Client Interactivity**: **`1–6 ms`** search/filter across 51,578 buildings, 60fps virtualized scrolling, and **`46–128 ms`** warm TTFB from Cloudflare Pages.
+- **Live Open Listings Sync (`sync-listings`)**: **`7.05 s`** end-to-end (`200 ms` `O(1)` address index over 51,578 buildings + concurrent Tier 1 feed ingestion).
+- **Shard Generation (`export`)**: **`3.38 s`** for `meta.json` + 5 positional-tuple borough shards + 256 FNV-1a detail buckets.
+- **Edge Wire Footprint (Brotli)**: **`834 KB`** for *all 5 boroughs combined* (largest shard `bk.json` = **`287 KB`**), **`5.9 KB`** `meta.json`, and **`~67 KB`** average (`86 KB` max) per 2-hex detail bucket.
+- **Client Interactivity**: **`0.2–6 ms`** search/filter across 51,578 buildings, 60fps virtualized scrolling, and **`46–128 ms`** warm TTFB from Cloudflare Pages.
 
 Full SQLite DDL, raw Socrata column mappings, bitmask constants, and JSON shard contracts are documented in **[`SCHEMA.md`](SCHEMA.md)**.
 
@@ -90,10 +102,13 @@ cargo build --release
 #    (Optional: set NYC_OPEN_DATA_APP_TOKEN for higher Socrata rate limits)
 ./target/release/nyc-rs-index sync-hpd --since-year 2020
 
-# 3. Compute 0-100 Livability Scores, A-F grades, bitmask flags, and rankings
+# 3. Match active Tier 1 NYC rental & Housing Connect listings against rent-stabilized BBLs
+./target/release/nyc-rs-index sync-listings
+
+# 4. Compute 0-100 Livability Scores, A-F grades, bitmask flags, and rankings
 ./target/release/nyc-rs-index score
 
-# 4. Export compact JSON shards into web/data/
+# 5. Export compact JSON shards into web/data/
 ./target/release/nyc-rs-index export
 
 # Or run the entire end-to-end pipeline in one command:
@@ -103,25 +118,28 @@ cargo build --release
 ./target/release/nyc-rs-index serve --port 18421
 ```
 
-### Automated Weekly Refresh (`systemd`)
+### Automated `systemd` Refresh Timers
 
-Unit templates are provided in [`deploy/nyc-rs-refresh.service`](deploy/nyc-rs-refresh.service) and [`deploy/nyc-rs-refresh.timer`](deploy/nyc-rs-refresh.timer) to run `nyc-rs-index refresh` unattended every Sunday at `05:30` (skipping unchanged DHCR PDFs via SHA-256 digests recorded in `scrape_runs`, refreshing open/new HPD events, re-scoring, and re-exporting shards).
+Unit templates in [`deploy/`](deploy/):
+- **`nyc-rs-refresh.{service,timer}`**: Weekly Sunday `05:30` full DHCR + HPD + listings + score + shard refresh.
+- **`nyc-rs-listings.{service,timer}`**: Every 6 hours lightweight `sync-listings` + `score` + `export` update (<15s runtime).
 
 ---
 
 ## Roadmap
 
 - [x] **v0.1 — Canonical 5-Borough DHCR + HPD Pipeline & Edge Almanac**: 100% Rust PDF + Socrata ingestion, `BBL -> Building -> Unit` hierarchy, `0–100` Livability Index, and Cloudflare Pages deployment.
-- [ ] **v0.2 — Live Open Listings Matcher (`sync-listings`)**: Invert the join (`Active Public NYC Rental Feeds ⋈ 51,578 Rent-Stabilized BBL/Address Index`) in pure Rust using sanctioned public feeds + NYC Planning GeoSearch BBL resolution, surfacing a one-click **`Has Open Listing`** filter chip alongside building livability grades — see **[`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)** for the full source probe & design specification.
+- [x] **v0.2 — Tier 1 Live Open Listings Matcher & Dual Edge Deploy**: Inverted-join `O(1)` Rust address/BBL matcher (`sync-listings`), Housing Connect + direct RS landlord availability connectors, `Open Listings` filter chip & Inspector Drawer cards, and subpath-clean dual deployment on Cloudflare Pages & GitHub Pages.
+- [ ] **v0.3 — Tier 2 Broad Market Connectors (`REBNY RLS` / `RentCast`)**: Optional API-key connectors extending availability coverage across broker-listed rent-stabilized buildings citywide (architecture in [`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)).
 
 ---
 
 ## Data Sources & Attribution
 
-All records derive strictly from official public municipal & state disclosures (never fabricated or synthetic):
+All records derive strictly from official public municipal & state disclosures and public first-party availability feeds (never fabricated or synthetic):
 - **NYS Homes & Community Renewal (DHCR) / NYC Rent Guidelines Board**: Rent-Stabilized Building Lists (`2025` filings across Manhattan, Bronx, Brooklyn, Queens, and Staten Island).
-- **NYC Department of Housing Preservation & Development (HPD) via NYC Open Data**: Buildings (`kj4p-ruqc`), Housing Maintenance Code Violations (`wvxf-dwi5`), Complaints & Problems (`ygpa-z7cr`), and Bedbug Reporting (`wz6d-d3jb`).
-- **NYC Department of City Planning**: MapPLUTO (`64uk-42ks`).
+- **NYC Department of Housing Preservation & Development (HPD) via NYC Open Data**: Buildings (`kj4p-ruqc`), Housing Maintenance Code Violations (`wvxf-dwi5`), Complaints & Problems (`ygpa-z7cr`), Bedbug Reporting (`wz6d-d3jb`), and Housing Connect Lotteries (`vy5i-a666` / `nibs-na6y`).
+- **NYC Department of City Planning**: MapPLUTO (`64uk-42ks`) and NYC GeoSearch v2 (`geosearch.planninglabs.nyc`).
 
 ## License
 

@@ -206,6 +206,11 @@
           <span class="filter-divider" aria-hidden="true"></span>
 
           <div class="filter-group filter-group-signals" role="group" aria-label="Filter by building conditions and programs">
+            <button type="button" class="chip chip-open-listings" data-filter="open_listings" aria-pressed="false">
+              <span class="open-dot" aria-hidden="true"></span>
+              <span>Open Listings</span>
+              <span id="open-listings-chip-count" class="chip-count tabular">0</span>
+            </button>
             <button type="button" class="chip" data-filter="no_heat" aria-pressed="false">No Heat Issues</button>
             <button type="button" class="chip" data-filter="no_pests" aria-pressed="false">No Rats/Pests</button>
             <button type="button" class="chip" data-filter="zero_class_c" aria-pressed="false">Zero Open Class C</button>
@@ -439,6 +444,15 @@
 
         <!-- Drawer Content -->
         <div id="drawer-content" class="drawer-content">
+          <!-- 0. Active Open Listings (shown when present) -->
+          <section id="drawer-listings-section" class="drawer-section drawer-listings-section" aria-labelledby="listings-heading" hidden>
+            <div class="drawer-section-head">
+              <h3 id="listings-heading">Open Listings</h3>
+              <span id="drawer-listings-meta" class="drawer-section-meta tabular"></span>
+            </div>
+            <div id="drawer-listings-list" class="listings-list"></div>
+          </section>
+
           <!-- 1. Score Breakdown -->
           <section class="drawer-section" aria-labelledby="breakdown-heading">
             <div class="drawer-section-head">

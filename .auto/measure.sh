@@ -27,9 +27,9 @@ export_ms=$((t3 - t2))
 echo "METRIC score_ms=${score_ms}"
 echo "METRIC export_ms=${export_ms}"
 
-# Measure Brotli (quality=6, Cloudflare edge compression) byte sizes
+# Measure Brotli (quality=6, Cloudflare edge compression) byte sizes & listing totals
 python3 - "$DATA_DIR" <<'PY'
-import brotli, os, sys
+import brotli, json, os, sys
 
 data_dir = sys.argv[1]
 boros = ("mn.json", "bx.json", "bk.json", "qn.json", "si.json")
@@ -46,6 +46,7 @@ for name in boros:
 
 meta_raw = open(os.path.join(data_dir, "meta.json"), "rb").read()
 meta_br = len(brotli.compress(meta_raw, quality=6))
+meta = json.loads(meta_raw)
 
 details_dir = os.path.join(data_dir, "details")
 max_detail_br = 0
@@ -65,4 +66,6 @@ print(f"METRIC total_borough_raw_bytes={total_boro_raw}")
 print(f"METRIC meta_br_bytes={meta_br}")
 print(f"METRIC max_detail_bucket_br_bytes={max_detail_br}")
 print(f"METRIC total_detail_br_bytes={total_detail_br}")
+print(f"METRIC open_listings_count={meta.get('totals', {}).get('open_listings_count', 0)}")
+print(f"METRIC buildings_with_listings={meta.get('totals', {}).get('buildings_with_listings', 0)}")
 PY

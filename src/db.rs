@@ -1,11 +1,12 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::models::{
-    BblLot, Building, BuildingScore, HpdBedbug, HpdComplaint, HpdViolation, ScrapeRun, UnitRecord,
+    BblLot, Building, BuildingScore, GeocodeCacheEntry, HpdBedbug, HpdComplaint, HpdViolation,
+    OpenListing, ScrapeRun, UnitRecord,
 };
 
 pub const DEFAULT_DB_PATH: &str = "data/nyc_rs.db";
@@ -192,6 +193,33 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
             notes        TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS open_listings (
+            source          TEXT NOT NULL,
+            listing_id      TEXT NOT NULL,
+            listing_type    TEXT NOT NULL DEFAULT 'rental',
+            bbl             TEXT NOT NULL REFERENCES bbl_lots(bbl) ON DELETE CASCADE,
+            bldg_id         TEXT NOT NULL REFERENCES buildings(bldg_id) ON DELETE CASCADE,
+            address         TEXT NOT NULL,
+            unit            TEXT,
+            bedrooms        REAL,
+            monthly_rent    INTEGER,
+            summary         TEXT,
+            url             TEXT NOT NULL,
+            deadline        TEXT,
+            first_seen_at   TEXT NOT NULL,
+            last_seen_at    TEXT NOT NULL,
+            is_active       INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (source, listing_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS geocode_cache (
+            norm_query      TEXT PRIMARY KEY,
+            bbl             TEXT,
+            bin             TEXT,
+            confidence      REAL,
+            cached_at       TEXT NOT NULL
+        );
+
         CREATE INDEX IF NOT EXISTS idx_bbl_lots_borough ON bbl_lots(borough);
         CREATE INDEX IF NOT EXISTS idx_buildings_bbl ON buildings(bbl);
         CREATE INDEX IF NOT EXISTS idx_buildings_borough ON buildings(borough);
@@ -206,7 +234,10 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_complaints_date ON hpd_complaints(received_date);
         CREATE INDEX IF NOT EXISTS idx_bedbugs_bbl ON hpd_bedbugs(bbl);
         CREATE INDEX IF NOT EXISTS idx_scores_borough_score ON building_scores(borough, score DESC);
-        CREATE INDEX IF NOT EXISTS idx_scores_score ON building_scores(score DESC);",
+        CREATE INDEX IF NOT EXISTS idx_scores_score ON building_scores(score DESC);
+        CREATE INDEX IF NOT EXISTS idx_open_listings_bbl ON open_listings(bbl);
+        CREATE INDEX IF NOT EXISTS idx_open_listings_bldg ON open_listings(bldg_id);
+        CREATE INDEX IF NOT EXISTS idx_open_listings_active ON open_listings(is_active, bbl, bldg_id);",
     )
     .context("failed to initialize SQLite schema")?;
     Ok(())
@@ -541,6 +572,162 @@ pub fn upsert_scores_batch(conn: &mut Connection, rows: &[BuildingScore]) -> Res
     Ok(())
 }
 
+/// Atomically refreshes `open_listings` for a single `source`: marks previously seen rows
+/// for `source` inactive (`is_active = 0`), then upserts all `active_rows` (`is_active = 1`),
+/// preserving original `first_seen_at` timestamps on conflict.
+pub fn upsert_open_listings_for_source(
+    conn: &mut Connection,
+    source: &str,
+    active_rows: &[OpenListing],
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE open_listings SET is_active = 0 WHERE source = ?1",
+        params![source],
+    )?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO open_listings (
+                source, listing_id, listing_type, bbl, bldg_id, address, unit,
+                bedrooms, monthly_rent, summary, url, deadline,
+                first_seen_at, last_seen_at, is_active
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)
+             ON CONFLICT(source, listing_id) DO UPDATE SET
+                listing_type  = excluded.listing_type,
+                bbl           = excluded.bbl,
+                bldg_id       = excluded.bldg_id,
+                address       = excluded.address,
+                unit          = excluded.unit,
+                bedrooms      = excluded.bedrooms,
+                monthly_rent  = excluded.monthly_rent,
+                summary       = excluded.summary,
+                url           = excluded.url,
+                deadline      = excluded.deadline,
+                first_seen_at = COALESCE(open_listings.first_seen_at, excluded.first_seen_at),
+                last_seen_at  = excluded.last_seen_at,
+                is_active     = 1",
+        )?;
+        for r in active_rows {
+            stmt.execute(params![
+                source,
+                r.listing_id,
+                r.listing_type,
+                r.bbl,
+                r.bldg_id,
+                r.address,
+                r.unit,
+                r.bedrooms,
+                r.monthly_rent,
+                r.summary,
+                r.url,
+                r.deadline,
+                r.first_seen_at,
+                r.last_seen_at,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Looks up a cached NYC GeoSearch query (`Some(entry)` on cache hit, including negative hits where `entry.bbl.is_none()`).
+pub fn get_geocode_cache(conn: &Connection, norm_query: &str) -> Result<Option<GeocodeCacheEntry>> {
+    let row = conn
+        .query_row(
+            "SELECT norm_query, bbl, bin, confidence, cached_at
+             FROM geocode_cache
+             WHERE norm_query = ?1",
+            params![norm_query],
+            |r| {
+                Ok(GeocodeCacheEntry {
+                    norm_query: r.get(0)?,
+                    bbl: r.get(1)?,
+                    bin: r.get(2)?,
+                    confidence: r.get(3)?,
+                    cached_at: r.get(4)?,
+                })
+            },
+        )
+        .optional()?;
+    Ok(row)
+}
+
+/// Persists a positive or negative (`bbl = None`) NYC GeoSearch lookup in `geocode_cache`.
+pub fn put_geocode_cache(conn: &Connection, entry: &GeocodeCacheEntry) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO geocode_cache (norm_query, bbl, bin, confidence, cached_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            entry.norm_query,
+            entry.bbl,
+            entry.bin,
+            entry.confidence,
+            entry.cached_at,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Loads all currently active (`is_active = 1`) open listings grouped by 10-digit parent `bbl`.
+pub fn load_active_listings_by_bbl(conn: &Connection) -> Result<HashMap<String, Vec<OpenListing>>> {
+    let mut stmt = conn.prepare(
+        "SELECT listing_id, source, listing_type, bbl, bldg_id, address, unit,
+                bedrooms, monthly_rent, summary, url, deadline,
+                first_seen_at, last_seen_at, is_active
+         FROM open_listings
+         WHERE is_active = 1
+         ORDER BY monthly_rent ASC NULLS LAST, source ASC, listing_id ASC",
+    )?;
+    let rows = stmt.query_map([], map_open_listing_row)?;
+    let mut map: HashMap<String, Vec<OpenListing>> = HashMap::new();
+    for r in rows {
+        let item = r?;
+        map.entry(item.bbl.clone()).or_default().push(item);
+    }
+    Ok(map)
+}
+
+/// Loads all currently active (`is_active = 1`) open listings grouped by sub-parent `bldg_id`.
+pub fn load_active_listings_by_bldg(
+    conn: &Connection,
+) -> Result<HashMap<String, Vec<OpenListing>>> {
+    let mut stmt = conn.prepare(
+        "SELECT listing_id, source, listing_type, bbl, bldg_id, address, unit,
+                bedrooms, monthly_rent, summary, url, deadline,
+                first_seen_at, last_seen_at, is_active
+         FROM open_listings
+         WHERE is_active = 1
+         ORDER BY monthly_rent ASC NULLS LAST, source ASC, listing_id ASC",
+    )?;
+    let rows = stmt.query_map([], map_open_listing_row)?;
+    let mut map: HashMap<String, Vec<OpenListing>> = HashMap::new();
+    for r in rows {
+        let item = r?;
+        map.entry(item.bldg_id.clone()).or_default().push(item);
+    }
+    Ok(map)
+}
+
+fn map_open_listing_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OpenListing> {
+    Ok(OpenListing {
+        listing_id: r.get(0)?,
+        source: r.get(1)?,
+        listing_type: r.get(2)?,
+        bbl: r.get(3)?,
+        bldg_id: r.get(4)?,
+        address: r.get(5)?,
+        unit: r.get(6)?,
+        bedrooms: r.get(7)?,
+        monthly_rent: r.get(8)?,
+        summary: r.get(9)?,
+        url: r.get(10)?,
+        deadline: r.get(11)?,
+        first_seen_at: r.get(12)?,
+        last_seen_at: r.get(13)?,
+        is_active: r.get::<_, i64>(14)? != 0,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,6 +772,49 @@ mod tests {
         upsert_dhcr_borough(&mut conn, &[lot], &[b1])?;
         let bbls = load_all_bbls(&conn)?;
         assert!(bbls.contains("5005950015"));
+
+        // Verify geocode_cache positive + negative hits
+        assert!(get_geocode_cache(&conn, "6 ARLO RD|5")?.is_none());
+        put_geocode_cache(
+            &conn,
+            &GeocodeCacheEntry {
+                norm_query: "6 ARLO RD|5".to_string(),
+                bbl: Some("5005950015".to_string()),
+                bin: Some("5015000".to_string()),
+                confidence: Some(0.95),
+                cached_at: "2026-12-02T00:00:00Z".to_string(),
+            },
+        )?;
+        assert_eq!(
+            get_geocode_cache(&conn, "6 ARLO RD|5")?.and_then(|e| e.bbl),
+            Some("5005950015".to_string())
+        );
+
+        // Verify open_listings upsert + stale deactivation per source
+        let listing = OpenListing {
+            listing_id: "lot-100".to_string(),
+            source: "housing_connect".to_string(),
+            listing_type: "lottery".to_string(),
+            bbl: "5005950015".to_string(),
+            bldg_id: "5005950015-01".to_string(),
+            address: "6 TO 14 ARLO RD".to_string(),
+            unit: Some("Lottery #100".to_string()),
+            bedrooms: Some(1.0),
+            monthly_rent: Some(1450),
+            summary: Some("1 BR · 60% AMI".to_string()),
+            url: "https://housingconnect.nyc.gov/PublicWeb/details/100".to_string(),
+            deadline: Some("2027-01-15".to_string()),
+            first_seen_at: "2026-12-02T00:00:00Z".to_string(),
+            last_seen_at: "2026-12-02T00:00:00Z".to_string(),
+            is_active: true,
+        };
+        upsert_open_listings_for_source(&mut conn, "housing_connect", &[listing])?;
+        let by_bbl = load_active_listings_by_bbl(&conn)?;
+        assert_eq!(by_bbl["5005950015"].len(), 1);
+
+        // Empty refresh deactivates stale rows for that source
+        upsert_open_listings_for_source(&mut conn, "housing_connect", &[])?;
+        assert!(load_active_listings_by_bbl(&conn)?.is_empty());
         Ok(())
     }
 }

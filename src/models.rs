@@ -124,6 +124,8 @@ pub mod flags {
     pub const GARDEN_COMPLEX: u16 = 1 << 8; // 256
     /// DHCR status includes MULTIPLE DWELLING B / HOTEL / ROOMING HOUSE / SRO.
     pub const HOTEL_SRO: u16 = 1 << 9; // 512
+    /// Building currently has >= 1 active apartment/lottery listing in `open_listings`.
+    pub const HAS_OPEN_LISTING: u16 = 1 << 10; // 1024
 
     /// Mask of regulatory status bits populated during DHCR ingestion (`buildings.status_flags`).
     pub const DHCR_MASK: u16 = STATUS_421A | STATUS_J51 | GARDEN_COMPLEX | HOTEL_SRO;
@@ -408,6 +410,51 @@ pub struct ScrapeRun {
     pub notes: Option<String>,
 }
 
+/// Active or historical apartment/lottery listing matched to a rent-stabilized building (`open_listings`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenListing {
+    /// Unique ID within `source` (e.g. Housing Connect `lottery_id` or landlord unit slug).
+    pub listing_id: String,
+    /// Connector key (`"housing_connect"`, `"stuytown"`, `"tfc"`, `"brodsky"`, `"rudin"`, etc.).
+    pub source: String,
+    /// `"lottery"` or `"rental"`.
+    pub listing_type: String,
+    /// Matched 10-digit parent BBL (`bbl_lots.bbl`).
+    pub bbl: String,
+    /// Matched sub-parent `buildings.bldg_id` (`"{bbl}-{seq:02}"`).
+    pub bldg_id: String,
+    /// Street address or lottery development name.
+    pub address: String,
+    /// Apartment/unit identifier (e.g. `"4A"`) or lottery title/unit label.
+    pub unit: Option<String>,
+    /// Bedroom count (`0.0` = Studio, `1.0` = 1 BR, `2.0` = 2 BR; `None` when multi-band lottery).
+    pub bedrooms: Option<f32>,
+    /// Monthly rent in USD (or minimum lottery rent when known).
+    pub monthly_rent: Option<u32>,
+    /// Optional human-readable AMI / unit-mix / fee summary.
+    pub summary: Option<String>,
+    /// Canonical `https://...` direct listing or lottery URL.
+    pub url: String,
+    /// Lottery deadline or listing expiration (`YYYY-MM-DD`) when applicable.
+    pub deadline: Option<String>,
+    /// ISO-8601 UTC timestamp when first observed.
+    pub first_seen_at: String,
+    /// ISO-8601 UTC timestamp when most recently observed active.
+    pub last_seen_at: String,
+    /// Whether this listing is currently active (`true` = active).
+    pub is_active: bool,
+}
+
+/// Cached NYC Planning Labs GeoSearch v2 resolution (`geocode_cache`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeocodeCacheEntry {
+    pub norm_query: String,
+    pub bbl: Option<String>,
+    pub bin: Option<String>,
+    pub confidence: Option<f64>,
+    pub cached_at: String,
+}
+
 // ============================================================================
 // Edge JSON Shard Contract Structs (`web/data/*`)
 // ============================================================================
@@ -447,6 +494,10 @@ pub struct AggregateStats {
     pub heat_buildings: u32,
     pub pest_buildings: u32,
     pub bedbug_buildings: u32,
+    #[serde(default)]
+    pub open_listings_count: usize,
+    #[serde(default)]
+    pub buildings_with_listings: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -465,9 +516,15 @@ pub struct BoroughSummary {
     pub heat_buildings: u32,
     pub pest_buildings: u32,
     pub bedbug_buildings: u32,
+    #[serde(default)]
+    pub open_listings_count: usize,
+    #[serde(default)]
+    pub buildings_with_listings: usize,
     pub top_buildings: Vec<LeaderboardEntry>,
     pub worst_buildings: Vec<LeaderboardEntry>,
 }
+
+pub type BoroughMeta = BoroughSummary;
 
 /// `web/data/meta.json` root document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -596,6 +653,41 @@ pub struct BedbugSummary {
     pub reinfested: u32,
 }
 
+/// Compact open-listing item inside `BuildingDetail.open_listings` (`web/data/details/<hex>.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenListingDetail {
+    pub id: String,
+    pub source: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beds: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rent: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadline: Option<String>,
+}
+
+impl From<&OpenListing> for OpenListingDetail {
+    fn from(l: &OpenListing) -> Self {
+        Self {
+            id: l.listing_id.clone(),
+            source: l.source.clone(),
+            kind: l.listing_type.clone(),
+            unit: l.unit.clone(),
+            beds: l.bedrooms,
+            rent: l.monthly_rent,
+            summary: l.summary.clone(),
+            url: l.url.clone(),
+            deadline: l.deadline.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BuildingDetail {
     pub id: String,
@@ -620,6 +712,8 @@ pub struct BuildingDetail {
     pub flags: u16,
     pub breakdown: ScoreBreakdown,
     pub counts: IssueCounts,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_listings: Vec<OpenListingDetail>,
     pub apartments: Vec<ApartmentDetail>,
     pub recent_violations: Vec<ViolationSummary>,
     pub recent_complaints: Vec<ComplaintSummary>,

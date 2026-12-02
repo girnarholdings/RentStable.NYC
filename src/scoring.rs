@@ -383,10 +383,34 @@ fn score_db_impl(conn: &mut Connection, db_path: Option<&Path>, as_of: NaiveDate
         (v, (c, b))
     };
 
+    // 5b. Load buildings that currently have >= 1 active open listing (filter signal only, never a score penalty)
+    let mut has_open_listing = vec![false; n];
+    {
+        let mut stmt =
+            conn.prepare("SELECT DISTINCT bldg_id FROM open_listings WHERE is_active = 1")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            if let Some(id) = col_str(row, 0)
+                && let Some(&idx) = lookup.by_bldg_id.get(id)
+            {
+                has_open_listing[idx] = true;
+            }
+        }
+    }
+
     // 6. Compute BuildingScore in parallel across all buildings
     let mut scores: Vec<BuildingScore> = (0..n)
         .into_par_iter()
-        .map(|i| compute_building_score(&bases[i], &viols[i], &comps[i], &bedbugs[i], &scored_at))
+        .map(|i| {
+            compute_building_score(
+                &bases[i],
+                &viols[i],
+                &comps[i],
+                &bedbugs[i],
+                has_open_listing[i],
+                &scored_at,
+            )
+        })
         .collect();
 
     // 7. Assign deterministic city_rank and borough_rank
@@ -735,6 +759,7 @@ fn compute_building_score(
     viol: &ViolAcc,
     comp: &CompAcc,
     bb: &BedbugAcc,
+    has_open_listing: bool,
     scored_at: &str,
 ) -> BuildingScore {
     let observed_units = if viol.observed_units.is_empty() {
@@ -863,6 +888,9 @@ fn compute_building_score(
     }
     if base.lot_building_count > 1 {
         bldg_flags |= flags::MULTI_BLDG_LOT;
+    }
+    if has_open_listing {
+        bldg_flags |= flags::HAS_OPEN_LISTING;
     }
 
     BuildingScore {
@@ -1676,5 +1704,52 @@ mod tests {
 
         let hot_water = classify_violation_desc("SUPPLY ADEQUATE HOT WATER TO FIXTURES");
         assert!(hot_water.heat);
+    }
+
+    #[test]
+    fn test_open_listing_sets_flag_without_distorting_score() {
+        use crate::models::OpenListing;
+
+        let mut conn = db::open_in_memory().unwrap();
+        seed_lot_and_building(&mut conn, "1001000010", "1001000010-01", 1, Some(40), 0, 1);
+
+        score_db(&mut conn, as_of_date()).unwrap();
+        let before = fetch_score(&conn, "1001000010-01");
+        assert_eq!(before.flags & flags::HAS_OPEN_LISTING, 0);
+
+        let listing = OpenListing {
+            listing_id: "hc-3600".into(),
+            source: "housing_connect".into(),
+            listing_type: "lottery".into(),
+            bbl: "1001000010".into(),
+            bldg_id: "1001000010-01".into(),
+            address: "100 WEST 90 ST".into(),
+            unit: Some("4A".into()),
+            bedrooms: Some(1.0),
+            monthly_rent: Some(2450),
+            summary: Some("1 BR · 130% AMI".into()),
+            url: "https://housingconnect.nyc.gov/PublicWeb/details/3600".into(),
+            deadline: Some("2026-12-31".into()),
+            first_seen_at: "2026-12-02T00:00:00Z".into(),
+            last_seen_at: "2026-12-02T00:00:00Z".into(),
+            is_active: true,
+        };
+        db::upsert_open_listings_for_source(&mut conn, "housing_connect", &[listing]).unwrap();
+
+        score_db(&mut conn, as_of_date()).unwrap();
+        let after = fetch_score(&conn, "1001000010-01");
+        assert_ne!(after.flags & flags::HAS_OPEN_LISTING, 0);
+        assert_eq!(after.score, before.score);
+        assert_eq!(after.grade, before.grade);
+        assert_eq!(after.penalty_heat, before.penalty_heat);
+        assert_eq!(after.penalty_pests, before.penalty_pests);
+        assert_eq!(after.penalty_hazards, before.penalty_hazards);
+        assert_eq!(after.penalty_persistence, before.penalty_persistence);
+
+        // Clearing active listings for source removes the bit on re-score
+        db::upsert_open_listings_for_source(&mut conn, "housing_connect", &[]).unwrap();
+        score_db(&mut conn, as_of_date()).unwrap();
+        let cleared = fetch_score(&conn, "1001000010-01");
+        assert_eq!(cleared.flags & flags::HAS_OPEN_LISTING, 0);
     }
 }

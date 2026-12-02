@@ -26,8 +26,9 @@
     STATUS_421A: 1 << 5,    // 32
     STATUS_J51: 1 << 6,     // 64
     MULTI_BLDG_LOT: 1 << 7, // 128
-    GARDEN_COMPLEX: 1 << 8, // 256
-    HOTEL_SRO: 1 << 9,      // 512
+    GARDEN_COMPLEX: 1 << 8,   // 256
+    HOTEL_SRO: 1 << 9,        // 512
+    HAS_OPEN_LISTING: 1 << 10, // 1024
   };
 
   // Consistent inline SVG icons (13px, 1.8px stroke — zero emoji)
@@ -41,8 +42,49 @@
 
   // ---- Formatters (native Intl) ----
   const fmtInt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+  const fmtCurrency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
   const fmtScore = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const fmtDate = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+
+  const SOURCE_LABELS = {
+    housing_connect: 'Housing Connect',
+    stuytown: 'StuyTown',
+    tfc: 'TF Cornerstone',
+    brodsky: 'Brodsky',
+    rudin: 'Rudin',
+    rose: 'Rose Associates',
+    related: 'Related',
+    equity: 'Equity Residential',
+    avalon: 'AvalonBay',
+    glenwood: 'Glenwood',
+  };
+
+  function formatSourceLabel(raw) {
+    if (!raw) return 'Direct Listing';
+    const key = String(raw).trim().toLowerCase();
+    if (SOURCE_LABELS[key]) return SOURCE_LABELS[key];
+    return key
+      .split(/[_-]+/)
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+  }
+
+  function formatBeds(beds) {
+    if (beds == null || Number.isNaN(Number(beds))) return null;
+    const n = Number(beds);
+    if (n === 0) return 'Studio';
+    return Number.isInteger(n) ? `${n} BR` : `${n.toFixed(1)} BR`;
+  }
+
+  function safeExternalUrl(url) {
+    if (typeof url !== 'string') return '#';
+    const trimmed = url.trim();
+    if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+      return trimmed;
+    }
+    return '#';
+  }
 
   // ---- Deterministic FNV-1a Detail Shard Selector (bit-identical to src/models.rs) ----
   function detailBucketHex(bbl) {
@@ -109,6 +151,7 @@
     query: '',
     grades: new Set(),
     toggles: {
+      open_listings: false,
       no_heat: false,
       no_pests: false,
       zero_class_c: false,
@@ -144,6 +187,7 @@
     searchClear: document.getElementById('search-clear'),
     sortSelect: document.getElementById('sort-select'),
     clearFiltersBtn: document.getElementById('clear-filters-btn'),
+    openListingsChipCount: document.getElementById('open-listings-chip-count'),
 
     almanacHeading: document.getElementById('almanac-heading'),
     almanacScopeBadge: document.getElementById('almanac-scope-badge'),
@@ -185,6 +229,9 @@
     drawerErrorMsg: document.getElementById('drawer-error-msg'),
     drawerRetryBtn: document.getElementById('drawer-retry-btn'),
     drawerContent: document.getElementById('drawer-content'),
+    drawerListingsSection: document.getElementById('drawer-listings-section'),
+    drawerListingsMeta: document.getElementById('drawer-listings-meta'),
+    drawerListingsList: document.getElementById('drawer-listings-list'),
     drawerUnitSummary: document.getElementById('drawer-unit-summary'),
     drawerVerdict: document.getElementById('drawer-verdict'),
     drawerBreakdownList: document.getElementById('drawer-breakdown-list'),
@@ -410,6 +457,7 @@
 
     const grades = state.grades;
     const hasGrades = grades.size > 0;
+    const fOpenListings = state.toggles.open_listings;
     const fNoHeat = state.toggles.no_heat;
     const fNoPests = state.toggles.no_pests;
     const fZeroC = state.toggles.zero_class_c;
@@ -427,6 +475,7 @@
       if (fTopRated) {
         if (r.grade !== 'A' || r.openC > 0 || r.units < 6) continue;
       }
+      if (fOpenListings && (r.flags & FLAGS.HAS_OPEN_LISTING) === 0) continue;
       if (hasGrades && !grades.has(r.grade)) continue;
       if (fNoHeat && ((r.flags & FLAGS.HEAT) !== 0 || r.heat > 0)) continue;
       if (fNoPests && ((r.flags & FLAGS.PESTS) !== 0 || r.pests > 0)) continue;
@@ -593,6 +642,22 @@
 
     const total = stats.buildings || 0;
     const g = stats.grades || { a: 0, b: 0, c: 0, d: 0, f: 0 };
+
+    // Live count of buildings with open listings in active borough scope
+    if (dom.openListingsChipCount) {
+      const metaScope = state.meta
+        ? (state.activeBoro === 'all' ? state.meta.totals : (state.meta.boroughs && state.meta.boroughs[state.activeBoro]))
+        : null;
+      let openCount = 0;
+      if (state.sourcePool.length > 0) {
+        for (let i = 0; i < state.sourcePool.length; i++) {
+          if ((state.sourcePool[i].flags & FLAGS.HAS_OPEN_LISTING) !== 0) openCount++;
+        }
+      } else if (metaScope && typeof metaScope.buildings_with_listings === 'number') {
+        openCount = metaScope.buildings_with_listings;
+      }
+      dom.openListingsChipCount.textContent = fmtInt.format(openCount);
+    }
 
     dom.statBuildings.textContent = fmtInt.format(total);
     dom.statUnits.textContent = fmtInt.format(stats.estimated_units || 0);
@@ -764,6 +829,9 @@
       const multiBadge = r.lotBldgs > 1
         ? `<span class="multi-pill" title="Tax lot has ${r.lotBldgs} rent-stabilized buildings">${r.lotBldgs} bldgs</span>`
         : '';
+      const openBadge = (r.flags & FLAGS.HAS_OPEN_LISTING) !== 0
+        ? '<span class="open-badge" title="Active open apartment listing or housing lottery">Open</span>'
+        : '';
       const unitsText = r.units > 0 ? fmtInt.format(r.units) : '–';
       const zipText = r.zip || '—';
 
@@ -771,7 +839,7 @@
         `<button type="button" class="bldg-row${selCls}" role="listitem" data-id="${escapeHtml(r.id)}" data-bbl="${escapeHtml(r.bbl)}" style="transform:translateY(${y}px)">` +
           `<div class="col-grade"><span class="grade-badge ${gCls}"><span>${escapeHtml(r.grade)}</span><span class="grade-score-num">${fmtScore.format(r.score)}</span></span></div>` +
           `<div class="cell-address">` +
-            `<div class="addr-line"><span class="addr-primary">${escapeHtml(r.addr)}</span>${multiBadge}</div>` +
+            `<div class="addr-line"><span class="addr-primary">${escapeHtml(r.addr)}</span>${openBadge}${multiBadge}</div>` +
             `<span class="addr-bbl">BBL ${escapeHtml(r.bbl)}${r.addr2 ? ' · ' + escapeHtml(r.addr2) : ''}</span>` +
           `</div>` +
           `<div class="cell-boro"><span class="boro-label">${escapeHtml(r.boroName)}</span><span class="zip-label">${escapeHtml(zipText)}</span></div>` +
@@ -905,6 +973,75 @@
     return `Grade ${bldg.grade} (${fmtScore.format(bldg.score)}/100, −${fmtScore.format(totalDeducted)} pts): Driven by ${parts.join(', ')}.`;
   }
 
+  function renderDrawerListings(bldg) {
+    const listings = Array.isArray(bldg.open_listings) ? bldg.open_listings : [];
+    if (listings.length === 0) {
+      dom.drawerListingsSection.hidden = true;
+      dom.drawerListingsList.innerHTML = '';
+      return;
+    }
+
+    dom.drawerListingsSection.hidden = false;
+    dom.drawerListingsMeta.textContent = `${fmtInt.format(listings.length)} active listing${listings.length === 1 ? '' : 's'}`;
+
+    const renderCard = (item) => {
+      const sourceLabel = formatSourceLabel(item.source);
+      const isLottery = (item.kind || '').toLowerCase() === 'lottery';
+      const kindLabel = isLottery ? 'Lottery' : 'Rental';
+
+      const headlineParts = [];
+      if (item.unit) headlineParts.push(`Apt ${item.unit}`);
+      const bedsStr = formatBeds(item.beds);
+      if (bedsStr) headlineParts.push(bedsStr);
+      if (item.rent != null && Number(item.rent) > 0) {
+        headlineParts.push(`${fmtCurrency.format(Number(item.rent))}/mo`);
+      }
+      const headline = headlineParts.length > 0
+        ? headlineParts.join(' · ')
+        : (isLottery ? 'Housing Connect Affordable Lottery' : 'Available Apartment');
+
+      const summaryHtml = item.summary
+        ? `<p class="listing-summary">${escapeHtml(item.summary)}</p>`
+        : '';
+      const deadlineHtml = item.deadline
+        ? `<span class="listing-deadline">Deadline: ${escapeHtml(formatIsoDate(item.deadline))}</span>`
+        : '';
+      const href = safeExternalUrl(item.url);
+
+      return (
+        `<article class="listing-card">` +
+          `<div class="listing-main">` +
+            `<div class="listing-badges">` +
+              `<span class="listing-source-pill">${escapeHtml(sourceLabel)}</span>` +
+              `<span class="listing-kind-pill">${escapeHtml(kindLabel)}</span>` +
+            `</div>` +
+            `<div class="listing-headline">${escapeHtml(headline)}</div>` +
+            summaryHtml +
+            deadlineHtml +
+          `</div>` +
+          `<a class="primary-btn listing-cta" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">` +
+            `<span>View Listing</span>` +
+            `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>` +
+          `</a>` +
+        `</article>`
+      );
+    };
+
+    if (listings.length <= 4) {
+      dom.drawerListingsList.innerHTML = listings.map(renderCard).join('');
+    } else {
+      const topHtml = listings.slice(0, 3).map(renderCard).join('');
+      const restHtml = listings.slice(3).map(renderCard).join('');
+      const moreCount = listings.length - 3;
+      dom.drawerListingsList.innerHTML =
+        topHtml +
+        `<details class="more-listings-disclosure">` +
+          `<summary class="more-listings-summary"><span>Show ${fmtInt.format(moreCount)} more open listing${moreCount === 1 ? '' : 's'}</span>${ICONS.chevron}</summary>` +
+          `<div class="listings-list more-listings-body">${restHtml}</div>` +
+        `</details>`;
+    }
+  }
+
   function renderDrawerDetails(lot, activeBldgId) {
     const bldg = lot.buildings.find((b) => b.id === activeBldgId) || lot.buildings[0];
     state.drawer.bldgId = bldg.id;
@@ -921,6 +1058,9 @@
       hpdUrl: bldg.hpd_url,
       statuses: bldg.statuses,
     });
+
+    // Active Open Listings Banner (top of drawer when present)
+    renderDrawerListings(bldg);
 
     // Unit & rank meta summary
     const unitMetaParts = [];
@@ -1014,6 +1154,9 @@
         ? `<button type="button" class="sibling-inspect-btn" data-inspect-bldg="${escapeHtml(sub.id)}">Inspect</button>`
         : `<span class="current-tag">Viewing</span>`;
 
+      const subHasOpen = ((sub.flags & FLAGS.HAS_OPEN_LISTING) !== 0) || (Array.isArray(sub.open_listings) && sub.open_listings.length > 0);
+      const subOpenBadge = subHasOpen ? '<span class="open-badge">Open</span>' : '';
+
       return (
         `<details class="sub-bldg-details"${isCur ? ' open' : ''}>` +
           `<summary class="sub-bldg-summary${isCur ? ' is-current' : ''}">` +
@@ -1021,6 +1164,7 @@
               `${ICONS.chevron}` +
               `<span class="grade-badge ${gradeClass(sub.grade)}" style="min-width:52px;padding:0.12rem 0.38rem;font-size:0.75rem;">${escapeHtml(sub.grade)} ${fmtScore.format(sub.score)}</span>` +
               `<span>${escapeHtml(sub.addr)}</span>` +
+              subOpenBadge +
             `</span>` +
             `<span class="sub-bldg-meta">` +
               `${sub.units > 0 ? fmtInt.format(sub.units) + ' u · ' : ''}${apts.length} apt${apts.length === 1 ? '' : 's'} ${switchBtn}` +
@@ -1338,6 +1482,12 @@
   function init() {
     syncThemeButton();
     bindEvents();
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if ((params.get('filter') || '').toLowerCase() === 'open_listings') {
+        state.toggles.open_listings = true;
+      }
+    } catch (_) {}
     selectBorough(resolveInitialBorough());
   }
 

@@ -84,7 +84,30 @@ assert len(grade_counts) >= 3, f"Unrealistic grade distribution (need >= 3 grade
 max_share = max(grade_counts.values()) / score_count
 assert max_share < 0.98, f"Suspiciously uniform grade distribution ({max_share:.1%}): {grade_counts}"
 
-print(f"[checks] SQLite OK: {bldg_count} scored buildings, grades={dict(sorted(grade_counts.items()))}")
+# 7. Open listings integrity & HAS_OPEN_LISTING (1024) bit consistency
+active_listings = cur.execute(
+    "SELECT source, listing_id, listing_type, bbl, bldg_id, url FROM open_listings WHERE is_active = 1"
+).fetchall()
+active_listing_bldgs = set()
+for src, lid, ltype, bbl, bldg_id, url in active_listings:
+    assert src and lid, f"Empty source/listing_id in open_listings"
+    assert ltype in ("lottery", "rental"), f"Invalid listing_type {ltype} for {src}/{lid}"
+    assert url.startswith("https://"), f"Non-HTTPS listing URL for {src}/{lid}: {url}"
+    active_listing_bldgs.add(bldg_id)
+
+flagged_bldgs = {
+    r[0]
+    for r in cur.execute("SELECT bldg_id FROM building_scores WHERE (flags & 1024) != 0")
+}
+assert flagged_bldgs == active_listing_bldgs, (
+    f"HAS_OPEN_LISTING flag mismatch in DB: flagged={len(flagged_bldgs)} vs active_listings_bldgs={len(active_listing_bldgs)}"
+)
+
+print(
+    f"[checks] SQLite OK: {bldg_count} scored buildings, "
+    f"{len(active_listings)} active open listings across {len(active_listing_bldgs)} buildings, "
+    f"grades={dict(sorted(grade_counts.items()))}"
+)
 PY
 
 echo "[checks] 3/3 verifying exported JSON shards in ${DATA_DIR}..."
@@ -126,10 +149,15 @@ expected_cols = [
 
 total_rows = 0
 all_bbls_in_shards = set()
+shard_flagged_bldgs = set()
+meta_listings_sum = 0
+meta_bldg_listings_sum = 0
 
 for code in boros:
     bmeta = meta["boroughs"][code]
     assert bmeta["buildings"] > 0, f"Borough {code} has 0 buildings in meta.json"
+    meta_listings_sum += bmeta.get("open_listings_count", 0)
+    meta_bldg_listings_sum += bmeta.get("buildings_with_listings", 0)
     shard_path = os.path.join(data_dir, f"{code}.json")
     assert os.path.isfile(shard_path), f"Missing {shard_path}"
     shard = strict_loads(shard_path)
@@ -146,14 +174,20 @@ for code in boros:
         assert isinstance(score, (int, float)) and 0.0 <= score <= 100.0
         assert grade in ("A", "B", "C", "D", "F")
         assert lot_bldgs >= 1
+        if (flg & 1024) != 0:
+            shard_flagged_bldgs.add(bldg_id)
         all_bbls_in_shards.add(bbl)
 
 assert total_rows == meta["totals"]["buildings"], f"Total row mismatch: {total_rows} vs {meta['totals']['buildings']}"
+assert meta_listings_sum == meta["totals"].get("open_listings_count", 0), "meta open_listings_count mismatch"
+assert meta_bldg_listings_sum == meta["totals"].get("buildings_with_listings", 0), "meta buildings_with_listings mismatch"
 
 details_dir = os.path.join(data_dir, "details")
 assert os.path.isdir(details_dir), f"Missing {details_dir}"
 detail_bbls = set()
 detail_bldgs = 0
+detail_listing_bldgs = set()
+detail_listing_items = 0
 for i in range(256):
     hex_name = f"{i:02x}"
     p = os.path.join(details_dir, f"{hex_name}.json")
@@ -170,6 +204,14 @@ for i in range(256):
             assert b["hpd_url"].startswith("https://hpdonline.nyc.gov/"), f"Bad hpd_url: {b['hpd_url']}"
             assert 0.0 <= b["score"] <= 100.0
             assert b["grade"] in ("A", "B", "C", "D", "F")
+            olist = b.get("open_listings") or []
+            if olist:
+                detail_listing_bldgs.add(b["id"])
+                detail_listing_items += len(olist)
+                for item in olist:
+                    assert item.get("id") and item.get("source"), f"Bad listing entry on {b['id']}"
+                    assert item.get("kind") in ("lottery", "rental"), f"Bad listing kind on {b['id']}: {item.get('kind')}"
+                    assert str(item.get("url", "")).startswith("https://"), f"Bad listing url on {b['id']}: {item.get('url')}"
 
 assert detail_bbls == all_bbls_in_shards, (
     f"BBL mismatch between borough shards ({len(all_bbls_in_shards)}) and detail buckets ({len(detail_bbls)})"
@@ -177,8 +219,18 @@ assert detail_bbls == all_bbls_in_shards, (
 assert detail_bldgs == total_rows, (
     f"Building mismatch between borough shards ({total_rows}) and detail buckets ({detail_bldgs})"
 )
+assert shard_flagged_bldgs == detail_listing_bldgs, (
+    f"HAS_OPEN_LISTING mismatch between borough shards ({len(shard_flagged_bldgs)}) and detail buckets ({len(detail_listing_bldgs)})"
+)
+assert len(detail_listing_bldgs) == meta["totals"].get("buildings_with_listings", 0), (
+    f"buildings_with_listings mismatch: details={len(detail_listing_bldgs)} vs meta={meta['totals'].get('buildings_with_listings')}"
+)
 
-print(f"[checks] Shards OK: {total_rows} buildings, {len(detail_bbls)} lots across 5 borough shards & 256 detail buckets")
+print(
+    f"[checks] Shards OK: {total_rows} buildings, {len(detail_bbls)} lots, "
+    f"{detail_listing_items} open listings on {len(detail_listing_bldgs)} buildings "
+    f"across 5 borough shards & 256 detail buckets"
+)
 PY
 
 echo "[checks] ALL CHECKS PASSED"

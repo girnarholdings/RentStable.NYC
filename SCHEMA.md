@@ -80,12 +80,13 @@ Base endpoint: `https://data.cityofnewyork.us/resource/<id>.csv` (or `.json`). A
   2. **Sub-Parent (`buildings`)**: `bldg_id = "{bbl}-{seq:02}"` (`"1015380021-01"`). Single-building lots have 1 row (`-01`); multi-building lots/complexes have `-01`, `-02`, ... matched to HPD `building_id` by normalized street + house number (falling back to the lot's sole building when `dhcr_building_count == 1`, or distributing/attaching lot-level events cleanly).
   3. **Child (`units`)**: `(bldg_id, unit_number)` rolled up from HPD violations & complaints where `apartment` is a real apartment token (exclude empty, `"BLDG"`, `"BUILDING"`, `"ALL"`, `"PUBLIC"`, `"BASEMENT"`, `"CELLAR"`, `"HALL"`, `"LOBBY"`, `"ROOF"`, `"SUPT"`).
 
-All 8 tables (`bbl_lots`, `buildings`, `units`, `hpd_violations`, `hpd_complaints`, `hpd_bedbugs`, `building_scores`, `scrape_runs`) and WAL/index setup are implemented in [`src/db.rs`](src/db.rs).
+All 10 tables (`bbl_lots`, `buildings`, `units`, `hpd_violations`, `hpd_complaints`, `hpd_bedbugs`, `building_scores`, `scrape_runs`, `open_listings`, `geocode_cache`) and WAL/index setup are implemented in [`src/db.rs`](src/db.rs).
 
 ### Module Entry Points (called by `src/main.rs`)
 - `@ingester`:
   - `nyc_rs_index::dhcr::sync_dhcr(db_path: &Path, pdf_dir: &Path, force: bool) -> anyhow::Result<()>`
   - `nyc_rs_index::hpd::sync_hpd(db_path: &Path, since_year: u16, force: bool) -> anyhow::Result<()>`
+  - `nyc_rs_index::listings::sync_listings(db_path: &Path, force: bool) -> anyhow::Result<()>`
 - `@scorer`:
   - `nyc_rs_index::scoring::score_all(db_path: &Path) -> anyhow::Result<()>`
   - `nyc_rs_index::export::export_all(db_path: &Path, out_dir: &Path) -> anyhow::Result<()>`
@@ -109,6 +110,7 @@ Defined in `nyc_rs_index::models::flags` and stored in `building_scores.flags` a
 | `7` | `128` | `MULTI_BLDG_LOT` | Parent BBL has `> 1` rent-stabilized buildings (`lot_bldgs > 1`) |
 | `8` | `256` | `GARDEN_COMPLEX` | DHCR Garden Complex |
 | `9` | `512` | `HOTEL_SRO` | DHCR Multiple Dwelling B / Hotel / Rooming House / SRO |
+| `10` | `1024` | `HAS_OPEN_LISTING` | Building has `>= 1` active apartment/lottery listing in `open_listings` |
 
 **Grade Bands** (`models::score_to_grade`):
 - `A`: `88.0 ..= 100.0`
@@ -138,7 +140,9 @@ All serde structs live in `src/models.rs` (`MetaFile`, `BoroughShard`, `BoroughR
     "open_c_total": 68420,
     "heat_buildings": 9410,
     "pest_buildings": 11230,
-    "bedbug_buildings": 2180
+    "bedbug_buildings": 2180,
+    "open_listings_count": 64,
+    "buildings_with_listings": 28
   },
   "boroughs": {
     "mn": {
@@ -156,6 +160,8 @@ All serde structs live in `src/models.rs` (`MetaFile`, `BoroughShard`, `BoroughR
       "heat_buildings": 2300,
       "pest_buildings": 2900,
       "bedbug_buildings": 540,
+      "open_listings_count": 32,
+      "buildings_with_listings": 14,
       "top_buildings": [
         { "id": "1015380021-01", "bbl": "1015380021", "addr": "235 EAST 92 ST", "zip": "10128", "boro": "mn", "units": 48, "score": 100.0, "grade": "A", "open_c": 0, "flags": 0 }
       ],
@@ -264,6 +270,19 @@ function detailBucketHex(bbl) {
           "mold_recent": 0,
           "bedbug_infested_units": 0
         },
+        "open_listings": [
+          {
+            "id": "hc-4210",
+            "source": "housing_connect",
+            "kind": "lottery",
+            "unit": "235 East 92nd Apartments",
+            "beds": 1.0,
+            "rent": 1650,
+            "summary": "Studio–2 BR · 60–130% AMI",
+            "url": "https://housingconnect.nyc.gov/PublicWeb/details/4210",
+            "deadline": "2027-01-15"
+          }
+        ],
         "apartments": [
           {
             "unit": "4A",

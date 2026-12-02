@@ -36,6 +36,13 @@ enum Commands {
         #[arg(long, default_value_t = false)]
         force: bool,
     },
+    /// Sync active NYC rental & Housing Connect lottery listings matched to rent-stabilized BBLs.
+    SyncListings {
+        #[arg(long, default_value = DEFAULT_DB_PATH)]
+        db: PathBuf,
+        #[arg(long, default_value_t = false)]
+        force: bool,
+    },
     /// Compute 0-100 Livability Scores, A-F grades, and rankings for all rent-stabilized buildings.
     Score {
         #[arg(long, default_value = DEFAULT_DB_PATH)]
@@ -48,7 +55,7 @@ enum Commands {
         #[arg(long, default_value = "web/data")]
         out_dir: PathBuf,
     },
-    /// Run the full end-to-end refresh (`sync-dhcr` -> `sync-hpd` -> `score` -> `export`).
+    /// Run the full end-to-end refresh (`sync-dhcr` -> `sync-hpd` -> `sync-listings` -> `score` -> `export`).
     Refresh {
         #[arg(long, default_value = DEFAULT_DB_PATH)]
         db: PathBuf,
@@ -85,6 +92,9 @@ fn main() -> Result<()> {
         } => {
             nyc_rs_index::hpd::sync_hpd(&db, since_year, force)?;
         }
+        Commands::SyncListings { db, force } => {
+            nyc_rs_index::listings::sync_listings(&db, force)?;
+        }
         Commands::Score { db } => {
             nyc_rs_index::scoring::score_all(&db)?;
         }
@@ -100,6 +110,7 @@ fn main() -> Result<()> {
         } => {
             nyc_rs_index::dhcr::sync_dhcr(&db, &pdf_dir, force)?;
             nyc_rs_index::hpd::sync_hpd(&db, since_year, force)?;
+            nyc_rs_index::listings::sync_listings(&db, force)?;
             nyc_rs_index::scoring::score_all(&db)?;
             nyc_rs_index::export::export_all(&db, &out_dir)?;
         }
