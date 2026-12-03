@@ -1086,13 +1086,16 @@
     showTooltipForRow(r) {
       if (!this.tooltipEl || !r) return;
       const tip = `${r.addr} (${r.nbhd || r.boroName}) · Grade ${r.grade} (${r.score.toFixed(1)}/100)`;
+      const subwayHtml = (r.subwayMask && typeof window.renderSubwayBulletsHtml === 'function')
+        ? `<span class="map-tip-subway" aria-label="Nearby subway lines">${window.renderSubwayBulletsHtml(r.subwayMask, 5, 'mta-bullet-xs')}</span>`
+        : '';
       const seUrl = typeof window.buildExternalSearchLinks === 'function'
         ? window.buildExternalSearchLinks(r.addr, r.boro, r.zip, r.lat, r.lon).streeteasy
         : 'https://streeteasy.com/';
       const linkHtml = seUrl
         ? `<a class="map-tip-link" href="${escapeHtml(seUrl)}" target="_blank" rel="noopener noreferrer">StreetEasy ↗</a>`
         : '';
-      this.tooltipEl.innerHTML = `<span class="map-tip-text">${escapeHtml(tip)}</span>${linkHtml}`;
+      this.tooltipEl.innerHTML = `${subwayHtml}<span class="map-tip-text">${escapeHtml(tip)}</span>${linkHtml}`;
       this.tooltipEl.hidden = false;
     }
 

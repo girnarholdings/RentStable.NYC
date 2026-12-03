@@ -34,14 +34,16 @@ RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-St
 
 ---
 
-## Key Capabilities (v0.8)
+## Key Capabilities (v1.0)
 
 ### 1. Natural-Language Edge AI Search (`POST /api/ai-search`)
-- **Free Cloudflare Workers AI (`@cf/meta/llama-3.2-3b-instruct`)**: [`functions/api/ai-search.js`](functions/api/ai-search.js) parses natural-language renter queries (e.g. `"clean apartment near union square under 3500 no rats map"`) into validated structured filters (borough, canonical neighborhood or landmark + walking radius, rent range, grades, hazard/pest/heat flags, sort, and List/Map view) while keeping `<1 ms` instant local keystroke search for streets, ZIPs, and 10-digit BBLs.
-- **Zero-Lock-In Client Fallback**: Includes a deterministic client-side parser so natural-language queries continue working seamlessly on static-only mirrors (GitHub Pages) and offline `nyc-rs-index serve`.
+- **Free Cloudflare Workers AI (`@cf/meta/llama-3.2-3b-instruct`)**: [`functions/api/ai-search.js`](functions/api/ai-search.js) parses natural-language renter queries (e.g. `"clean apartment near the L train under 3500"` or `"off the N/W in Astoria"`) into validated structured filters (borough, canonical neighborhood or landmark + walking radius, NYC MTA `subway_lines`, rent range, grades, hazard/pest/heat flags, sort, and Map/List view) while keeping `<1 ms` instant local keystroke search for streets, ZIPs, and 10-digit BBLs.
+- **Zero-Lock-In Client Fallback**: Includes a deterministic client-side parser so natural-language and subway queries continue working seamlessly on static-only mirrors (GitHub Pages) and offline `nyc-rs-index serve`.
 
-### 2. Interactive 60fps Apartment Map & Est. Rent Range Filter (`web/map.js`)
-- **Locally Vendored Leaflet 1.9.4 + Zero-Drift `<canvas>` & Card Engine (`List | Map` toggle, `?view=map`)**: Inertial drag-pan, smooth trackpad/wheel zoom, iPhone 2-finger pinch-zoom, geodesic `L.circle` landmark walking-radius overlay, deterministic superblock lot dispersion, and automatic viewport fit over **Esri World Street Map** (`server.arcgisonline.com`, zero API key, strict `'self'` CSP).
+### 2. Map-First Full-Screen Layout, Collapsible Filters & Closest NYC Subway Lines (`web/map.js`, `sync-subway`)
+- **Full-Screen Map by Default (`Map | List` toggle, `?view=list`)**: Slim single-row top bar (`RentStable.NYC`, Search + `Ask AI`, Borough pills, unambiguous **`Available Now`** green pill, collapsible **`Filters`** tray, `Map | List`, Theme) leaves `>93%` of desktop viewports and `>80%` of iPhone screens for the interactive map.
+- **Closest NYC Subway Lines (`496` Official MTA Stations, `100%` of Geo-Coded Lots)**: Pure-Rust Haversine join (`nyc-rs-index sync-subway` via `data.ny.gov/resource/39hk-dx4f.json`) encodes nearby subway lines into a compact 24-bit `subway_mask` (`row[21]`) for `<1 ms` multi-line filtering via authentic NYC MTA trunk-colored circular bullets (`1 2 3`, `4 5 6`, `7`, `A C E`, `B D F M`, `G`, `J Z`, `L`, `N Q R W`, `S`, `SIR`), plus closest station + walking-time readouts in the Building Inspector Drawer and map preview tooltip.
+- **Locally Vendored Leaflet 1.9.4 + Zero-Drift `<canvas>` & Card Engine**: Inertial drag-pan, smooth trackpad/wheel zoom, iPhone 2-finger pinch-zoom, geodesic `L.circle` landmark walking-radius overlay, deterministic superblock lot dispersion, and automatic viewport fit over **Esri World Street Map** (`server.arcgisonline.com`, zero API key, strict `'self'` CSP).
 - **Anti-Crowding Price + Beds Cards (`row[20] = beds_mask`, 0 overlaps)**:
   - **Green cards** (`#15803d`, prioritized first) highlight buildings with **active open listings**; **grey/slate cards** show estimated rent for surrounding rent-stabilized buildings alongside a synchronized `<canvas>` density layer.
   - **Progressive Zoom Detail** with strict 2D bounding-box + UI-chrome collision culling: compact rent (`$3.7k`) at `z < 14`, rent + bedroom mix (`$5.3k · Stu–1BR` / `$4.7k · 1–2BR`) at `z = 14–15`, and exact rent + beds + livability grade (`$4,731 · 1–2BR · A`) + address tooltip at `z >= 16`. Clicking any card opens the Building Inspector Drawer without drag misfires.
@@ -158,7 +160,9 @@ Unit templates in [`deploy/`](deploy/):
 - [x] **v0.5 — Production `rentstable.nyc` Domain, Cloudflare Workers AI Search & iPhone Polish**: Custom `rentstable.nyc` edge deployment, `POST /api/ai-search` (`@cf/meta/llama-3.2-3b-instruct` + deterministic fallback), and safe-area / 16px-input iPhone UX polish.
 - [x] **v0.6 — Smart External Deep-Links**: Normalized one-click **StreetEasy**, **Zillow**, and **RentHop** search links on every building across Map View and the Inspector Drawer.
 - [x] **v0.7 — Vendored Leaflet 1.9.4 Map Overhaul & Zero-404 Outbound Links**: Locally vendored Leaflet 1.9.4 with real wheel/pinch/button zoom, zero-overlap progressive zoom cards, superblock lot dispersion, and verified zero-404 canonical building redirects + StuyTown `?unitSpk=` fixes.
-- [x] **v0.8 — 1-Call/Day RentCast Delta Sync (`736` Live Listings / `329` Buildings), Related Rentals & Design Craft Polish**: Single-call NYC-radius `RentCastSource` (`1 call/day = 30 calls/mo` on $0 Developer tier + 14-day rolling SQLite TTL, hard-clamped `<= 25`), Related Rentals Tier 1 connector, and single-line desktop/iPhone visual polish.
+- [x] **v0.8 — 1-Call/Day RentCast Delta Sync (`736` Live Listings / `329` Buildings), Related Rentals & Design Craft Polish**: Single-call NYC-radius `RentCastSource` (`1 call/day = 30 calls/mo` on $0 Developer tier + 14-day rolling SQLite TTL, hard-clamped `<= 25`), Related Rentals Tier 1 connector, dynamic `?v=generated_at` shard cache-busting, and single-line desktop/iPhone visual polish.
+- [x] **v0.9 — Map-First Full-Screen Layout & Collapsible Filters**: Full-screen Map View by default (`>93%` desktop / `>80%` mobile viewport), slim single-row top bar, collapsible Filters tray, and unambiguous `Available Now` vs `All Buildings` UX.
+- [x] **v1.0 — Closest NYC Subway Lines & Authentic MTA Transit Filter**: Pure-Rust Haversine join across `496` official NY State Open Data MTA stations (`39hk-dx4f.json`, `100%` of geo-coded lots), 24-bit `subway_mask` (`row[21]`), authentic MTA trunk-colored circular line bullets in Filters, Map preview tooltip, and Building Inspector Drawer (station + walking time), plus Workers AI `subway_lines` query support.
 - [ ] **Future Branch — Companion Chrome Extension**: Overlay RentStable.NYC `A`–`F` livability badges, `0–10` health meters, and HPD violation summaries inline while browsing external NYC rental portals (tabled for a dedicated feature branch).
 
 ---
@@ -169,6 +173,7 @@ All records derive strictly from official public disclosures, research indices, 
 - **NYS Homes & Community Renewal (DHCR) / NYC Rent Guidelines Board**: Rent-Stabilized Building Lists (`2025` filings across Manhattan, Bronx, Brooklyn, Queens, and Staten Island).
 - **NYC Department of Housing Preservation & Development (HPD) via NYC Open Data**: Buildings (`kj4p-ruqc`), Housing Maintenance Code Violations (`wvxf-dwi5`), Complaints & Problems (`ygpa-z7cr`), Bedbug Reporting (`wz6d-d3jb`), and Housing Connect Lotteries (`vy5i-a666` / `nibs-na6y`).
 - **NYC Department of City Planning**: MapPLUTO (`64uk-42ks`) and NYC GeoSearch v2 (`geosearch.planninglabs.nyc`).
+- **NY State Open Data / MTA**: MTA Subway Stations (`39hk-dx4f`, 496 stations across all 24 lines).
 - **Zillow Research**: Zillow Observed Rent Index (ZORI) public ZIP-level rent series.
 
 ## License

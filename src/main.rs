@@ -43,6 +43,11 @@ enum Commands {
         #[arg(long, default_value_t = false)]
         force: bool,
     },
+    /// Sync official NY State Open Data MTA Subway Stations (`39hk-dx4f`) into `bbl_lots`.
+    SyncSubway {
+        #[arg(long, default_value = DEFAULT_DB_PATH)]
+        db: PathBuf,
+    },
     /// Compute 0-100 Livability Scores, A-F grades, and rankings for all rent-stabilized buildings.
     Score {
         #[arg(long, default_value = DEFAULT_DB_PATH)]
@@ -95,6 +100,9 @@ fn main() -> Result<()> {
         Commands::SyncListings { db, force } => {
             nyc_rs_index::listings::sync_listings(&db, force)?;
         }
+        Commands::SyncSubway { db } => {
+            nyc_rs_index::hpd::sync_subway(&db)?;
+        }
         Commands::Score { db } => {
             nyc_rs_index::scoring::score_all(&db)?;
         }
@@ -110,6 +118,7 @@ fn main() -> Result<()> {
         } => {
             nyc_rs_index::dhcr::sync_dhcr(&db, &pdf_dir, force)?;
             nyc_rs_index::hpd::sync_hpd(&db, since_year, force)?;
+            nyc_rs_index::hpd::sync_subway(&db)?;
             nyc_rs_index::listings::sync_listings(&db, force)?;
             nyc_rs_index::scoring::score_all(&db)?;
             nyc_rs_index::export::export_all(&db, &out_dir)?;

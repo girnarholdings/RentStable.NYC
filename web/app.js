@@ -1,7 +1,7 @@
 /* ==========================================================================
-   RentStable.NYC — Client Application (v0.3)
-   Zero-dependency ES2024 · <5ms search & landmark distance · 60fps virtualized
-   Contract: SCHEMA.md + src/models.rs (20-tuple BoroughRow + positive 0–10)
+   RentStable.NYC — Client Application (v1.0)
+   Zero-dependency ES2024 · <5ms search, subway & landmark filter · 60fps UI
+   Contract: SCHEMA.md + src/models.rs (22-tuple BoroughRow + positive 0–10)
    ========================================================================== */
 
 'use strict';
@@ -16,6 +16,84 @@
     si: { code: 'si', id: 5, name: 'Staten Island', shard: 'si.json' },
   };
   const BORO_ORDER = ['mn', 'bk', 'bx', 'qn', 'si'];
+
+  // Canonical 24-bit MTA Subway Line Contract (matches src/models.rs SUBWAY_LINES bit i = 1 << i)
+  const SUBWAY_LINES = [
+    '1', '2', '3', '4', '5', '6', '7',
+    'A', 'B', 'C', 'D', 'E', 'F', 'G',
+    'J', 'L', 'M', 'N', 'Q', 'R', 'S', 'W', 'Z', 'SIR',
+  ];
+  const SUBWAY_LINE_BIT = new Map(SUBWAY_LINES.map((l, idx) => [l, (1 << idx) >>> 0]));
+  const SUBWAY_LINE_ORDER = new Map(SUBWAY_LINES.map((l, idx) => [l, idx]));
+  const SUBWAY_COLOR_CLASS = {
+    '1': 'mta-red', '2': 'mta-red', '3': 'mta-red',
+    '4': 'mta-green', '5': 'mta-green', '6': 'mta-green',
+    '7': 'mta-purple',
+    A: 'mta-blue', C: 'mta-blue', E: 'mta-blue',
+    B: 'mta-orange', D: 'mta-orange', F: 'mta-orange', M: 'mta-orange',
+    G: 'mta-lime',
+    J: 'mta-brown', Z: 'mta-brown',
+    L: 'mta-silver',
+    N: 'mta-yellow', Q: 'mta-yellow', R: 'mta-yellow', W: 'mta-yellow',
+    S: 'mta-gray',
+    SIR: 'mta-blue mta-sir',
+  };
+
+  function normalizeSubwayToken(raw) {
+    if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+    let tok = String(raw)
+      .trim()
+      .toUpperCase()
+      .replace(/\s+(?:TRAINS?|LINES?|SUBWAYS?)$/, '')
+      .trim();
+    if (!tok) return null;
+    if (tok === 'GS' || tok === 'FS' || tok === 'H' || tok === 'SR' || tok === 'SHUTTLE') tok = 'S';
+    else if (tok === 'SI' || tok === 'SIR' || tok === 'STATEN ISLAND RAILWAY') tok = 'SIR';
+    else if (tok === '5X') tok = '5';
+    else if (tok === '6X') tok = '6';
+    else if (tok === '7X') tok = '7';
+    else if (tok === 'FX') tok = 'F';
+    return SUBWAY_LINE_BIT.has(tok) ? tok : null;
+  }
+
+  function decodeSubwayMask(mask) {
+    const m = mask >>> 0;
+    if (!m) return [];
+    const out = [];
+    for (let i = 0; i < SUBWAY_LINES.length; i++) {
+      if ((m & (1 << i)) !== 0) out.push(SUBWAY_LINES[i]);
+    }
+    return out;
+  }
+
+  function renderSubwayBulletsHtml(linesOrMask, maxCount = 0, sizeClass = '') {
+    const rawList = Array.isArray(linesOrMask)
+      ? linesOrMask
+      : (typeof linesOrMask === 'number' ? decodeSubwayMask(linesOrMask) : []);
+    if (rawList.length === 0) return '';
+    const seen = new Set();
+    const lines = [];
+    for (let i = 0; i < rawList.length; i++) {
+      const c = normalizeSubwayToken(rawList[i]);
+      if (c && !seen.has(c)) {
+        seen.add(c);
+        lines.push(c);
+      }
+    }
+    lines.sort((a, b) => SUBWAY_LINE_ORDER.get(a) - SUBWAY_LINE_ORDER.get(b));
+    const shown = (maxCount > 0 && lines.length > maxCount) ? lines.slice(0, maxCount) : lines;
+    const extraCls = sizeClass ? ` ${sizeClass}` : '';
+    let html = shown.map((line) => {
+      const clr = SUBWAY_COLOR_CLASS[line] || 'mta-gray';
+      return `<span class="mta-bullet${extraCls} ${clr}" title="${line} train">${line}</span>`;
+    }).join('');
+    if (maxCount > 0 && lines.length > maxCount) {
+      html += `<span class="mta-bullet${extraCls} mta-gray" title="${lines.slice(maxCount).join(', ')}">+${lines.length - maxCount}</span>`;
+    }
+    return html;
+  }
+
+  window.renderSubwayBulletsHtml = renderSubwayBulletsHtml;
 
   const FLAGS = {
     OPEN_C: 1 << 0,            // 1
@@ -362,6 +440,7 @@
     mapInstance: null,
     groupByNbhd: false,
     grades: new Set(),
+    subwayMask: 0,
     toggles: {
       open_listings: false,
       no_heat: false,
@@ -403,6 +482,8 @@
     filtersBackdrop: document.getElementById('filters-backdrop'),
     filtersDoneBtn: document.getElementById('filters-done-btn'),
     filtersSummaryLine: document.getElementById('filters-summary-line'),
+    subwayFilterBar: document.getElementById('subway-filter-bar'),
+    subwayFilterReadout: document.getElementById('subway-filter-readout'),
     availAllCount: document.getElementById('avail-all-count'),
     availLiveCount: document.getElementById('avail-live-count'),
     almanacInlineSummary: document.getElementById('almanac-inline-summary'),
@@ -481,6 +562,9 @@
     drawerCopyBbl: document.getElementById('drawer-copy-bbl'),
     drawerCopyBblLabel: document.getElementById('drawer-copy-bbl-label'),
     drawerHpdLink: document.getElementById('drawer-hpd-link'),
+    drawerTransitBar: document.getElementById('drawer-transit-bar'),
+    drawerTransitBullets: document.getElementById('drawer-transit-bullets'),
+    drawerTransitStation: document.getElementById('drawer-transit-station'),
     drawerLinkStreetEasy: document.getElementById('drawer-link-streeteasy'),
     drawerLinkZillow: document.getElementById('drawer-link-zillow'),
     drawerLinkRentHop: document.getElementById('drawer-link-renthop'),
@@ -609,7 +693,7 @@
       const bedbugs = r[12] | 0;
       const lotBldgs = r[13] | 0;
 
-      // v0.3 fields (graceful fallback if reading older 14-col shard)
+      // v0.3–v1.0 fields (graceful fallback if reading older shards)
       const rentMin = (r.length > 14 ? (r[14] | 0) : 0);
       const rentMax = (r.length > 15 ? (r[15] | 0) : 0);
       const rentSrc = (r.length > 16 ? (r[16] | 0) : 0);
@@ -617,6 +701,7 @@
       const latE4 = (r.length > 18 ? (r[18] | 0) : 0);
       const lonE4 = (r.length > 19 ? (r[19] | 0) : 0);
       const bedsMask = (r.length > 20 ? (r[20] | 0) : 0);
+      const subwayMask = (r.length > 21 ? (r[21] >>> 0) : 0);
 
       const nbhd = (nbhdIdx > 0 && nbhdIdx < nbhds.length) ? (nbhds[nbhdIdx] || '') : '';
       const lat = latE4 !== 0 ? latE4 / 10000 : 0;
@@ -642,6 +727,7 @@
         rentMax,
         rentSrc,
         bedsMask,
+        subwayMask,
         nbhd,
         lat,
         lon,
@@ -776,6 +862,7 @@
     if (state.landmarkId !== '') return true;
     if (state.rentFilterMin > RENT_SLIDER_MIN || state.rentFilterMax < RENT_SLIDER_MAX) return true;
     if (state.grades.size > 0) return true;
+    if (state.subwayMask !== 0) return true;
     if (state.topRatedMode) return true;
     for (const k in state.toggles) {
       if (state.toggles[k]) return true;
@@ -844,6 +931,7 @@
 
     const grades = state.grades;
     const hasGrades = grades.size > 0;
+    const fSubway = state.subwayMask >>> 0;
     const fOpenListings = state.toggles.open_listings;
     const fNoHeat = state.toggles.no_heat;
     const fNoPests = state.toggles.no_pests;
@@ -863,6 +951,7 @@
       if (fOpenListings && (r.flags & FLAGS.HAS_OPEN_LISTING) === 0) continue;
       if (nbhdFilter && r.nbhd !== nbhdFilter) continue;
       if (hasGrades && !grades.has(r.grade)) continue;
+      if (fSubway !== 0 && ((r.subwayMask & fSubway) === 0)) continue;
       if (fNoHeat && ((r.flags & FLAGS.HEAT) !== 0 || r.heat > 0)) continue;
       if (fNoPests && ((r.flags & FLAGS.PESTS) !== 0 || r.pests > 0)) continue;
       if (fZeroC && ((r.flags & FLAGS.OPEN_C) !== 0 || r.openC > 0)) continue;
@@ -984,6 +1073,7 @@
     let n = 0;
     if (state.rentFilterMin > RENT_SLIDER_MIN || state.rentFilterMax < RENT_SLIDER_MAX) n++;
     if (state.grades.size > 0) n++;
+    if (state.subwayMask !== 0) n++;
     if (state.topRatedMode) n++;
     if (state.neighborhood !== '') n++;
     if (state.landmarkId !== '') n++;
@@ -1242,6 +1332,20 @@
     document.querySelectorAll('.toggle-btn[data-grade]').forEach((btn) => {
       btn.setAttribute('aria-pressed', String(state.grades.has(btn.dataset.grade)));
     });
+    if (dom.subwayFilterBar) {
+      const m = state.subwayMask >>> 0;
+      dom.subwayFilterBar.classList.toggle('has-selection', m !== 0);
+      dom.subwayFilterBar.querySelectorAll('.subway-filter-btn[data-subway]').forEach((btn) => {
+        const bit = SUBWAY_LINE_BIT.get(btn.dataset.subway) || 0;
+        btn.setAttribute('aria-pressed', String(bit !== 0 && (m & bit) !== 0));
+      });
+    }
+    if (dom.subwayFilterReadout) {
+      const selLines = decodeSubwayMask(state.subwayMask);
+      dom.subwayFilterReadout.textContent = selLines.length > 0
+        ? `Selected: ${selLines.join(', ')}`
+        : 'Filter buildings near an MTA station';
+    }
     document.querySelectorAll('.toggle-btn[data-filter]').forEach((btn) => {
       btn.setAttribute('aria-pressed', String(Boolean(state.toggles[btn.dataset.filter])));
     });
@@ -1444,6 +1548,9 @@
       renderDrawerRent(
         row.rentSrc ? { min: row.rentMin, max: row.rentMax, source: row.rentSrc, label: '' } : null
       );
+      renderDrawerTransit(null, row.subwayMask || 0);
+    } else {
+      renderDrawerTransit(null, 0);
     }
 
     dom.drawerLoading.hidden = false;
@@ -1528,6 +1635,35 @@
       dom.drawerRentSource.textContent = '';
     }
     dom.drawerRentLabel.textContent = est.label ? `· ${est.label}` : '';
+  }
+
+  function renderDrawerTransit(closestSubway, fallbackMask) {
+    if (!dom.drawerTransitBar || !dom.drawerTransitBullets || !dom.drawerTransitStation) return;
+    if (closestSubway && Array.isArray(closestSubway.lines) && closestSubway.lines.length > 0) {
+      dom.drawerTransitBar.hidden = false;
+      dom.drawerTransitBullets.innerHTML = renderSubwayBulletsHtml(closestSubway.lines, 0, 'mta-bullet-sm');
+      const station = closestSubway.station ? String(closestSubway.station) : 'Closest station';
+      const distVal = typeof closestSubway.dist_mi === 'number' && Number.isFinite(closestSubway.dist_mi)
+        ? closestSubway.dist_mi.toFixed(closestSubway.dist_mi < 0.1 ? 2 : 1)
+        : '';
+      const walkMin = typeof closestSubway.walk_min === 'number' && closestSubway.walk_min > 0
+        ? Math.round(closestSubway.walk_min)
+        : 0;
+      const meta = [distVal ? `${distVal} mi` : '', walkMin ? `${walkMin}m walk` : ''].filter(Boolean).join(' · ');
+      dom.drawerTransitStation.innerHTML = meta
+        ? `${escapeHtml(station)} <span class="drawer-transit-walk tabular">(${escapeHtml(meta)})</span>`
+        : escapeHtml(station);
+      return;
+    }
+    if (fallbackMask) {
+      dom.drawerTransitBar.hidden = false;
+      dom.drawerTransitBullets.innerHTML = renderSubwayBulletsHtml(fallbackMask, 0, 'mta-bullet-sm');
+      dom.drawerTransitStation.innerHTML = '<span class="drawer-transit-walk">Nearby MTA lines</span>';
+      return;
+    }
+    dom.drawerTransitBar.hidden = true;
+    dom.drawerTransitBullets.innerHTML = '';
+    dom.drawerTransitStation.textContent = '';
   }
 
   function renderDrawerListings(bldg) {
@@ -1656,6 +1792,8 @@
     });
 
     renderDrawerRent(bldg.rent_estimate || null);
+    const poolRow = findRowInPool(bldg.id);
+    renderDrawerTransit(lot.closest_subway || null, poolRow ? (poolRow.subwayMask || 0) : 0);
     renderDrawerListings(bldg);
 
     const metaParts = [];
@@ -1875,14 +2013,47 @@
     dom.aiStatusBar.hidden = false;
   }
 
+  // Mirror of functions/api/ai-search.js deterministic subway extraction
+  function extractSubwayLines(q) {
+    const found = new Set();
+    const addTokens = (str) => {
+      for (const part of str.split(/[\s/,&-]+/)) {
+        if (!part || /^(?:OR|AND|THE)$/i.test(part)) continue;
+        const c = normalizeSubwayToken(part);
+        if (c) found.add(c);
+      }
+    };
+    if (/\bstaten\s+island\s+rail(?:way|road)\b|\bsir\b/i.test(q)) found.add('SIR');
+    const trunkRe = /\b(1\s+2\s+3|4\s+5\s+6|A\s+C\s+E|B\s+D\s+F\s+M|N\s+Q\s+R\s+W|N\s+Q\s+R|J\s+Z|N\s+W|F\s+G)\b/gi;
+    for (const m of q.matchAll(trunkRe)) addTokens(m[1]);
+    const slashRe = /\b([1-7ABCDEFGJLMNQRSWZ](?:\s*\/\s*[1-7ABCDEFGJLMNQRSWZ])+)\b/gi;
+    for (const m of q.matchAll(slashRe)) {
+      const compact = m[1].replace(/\s+/g, '').toUpperCase();
+      const idx = m.index || 0;
+      const before = q.slice(Math.max(0, idx - 14), idx).toLowerCase();
+      const after = q.slice(idx + m[0].length, idx + m[0].length + 16).toLowerCase();
+      if (/grades?\s*$/.test(before)) continue;
+      if (compact === 'W/D' && !/^\s*(?:trains?|lines?|subways?)\b/.test(after)) continue;
+      if (compact === 'A/C' && !/(?:the|off|near|on|by)\s+$/.test(before) && !/^\s*(?:trains?|lines?|subways?)\b/.test(after)) continue;
+      addTokens(m[1]);
+    }
+    const suffixRe = /\b((?:[1-7ABCDEFGJLMNQRSWZ]|SIR)(?:\s*(?:[\/,&]|\bor\b|\band\b)\s*(?:[1-7ABCDEFGJLMNQRSWZ]|SIR))*)\s+(?:trains?|lines?|subways?)\b/gi;
+    for (const m of q.matchAll(suffixRe)) addTokens(m[1]);
+    const prepRe = /\b(?:near|off|on|by|along|close\s+to|steps\s+from|walk\s+to)\s+the\s+((?:[1-7ABCDEFGJLMNQRSWZ]|SIR)(?:\s*(?:[\/,&]|\bor\b|\band\b)\s*(?:[1-7ABCDEFGJLMNQRSWZ]|SIR))*)\b(?!\s*(?:st|street|ave|avenue|blvd|rd|pl|dr|pk|park|sq|square|side|river|village|bronx|rockaways|\d+(?:st|nd|rd|th)))\b/gi;
+    for (const m of q.matchAll(prepRe)) addTokens(m[1]);
+    if (found.size === 0) return null;
+    return Array.from(found).sort((a, b) => SUBWAY_LINE_ORDER.get(a) - SUBWAY_LINE_ORDER.get(b));
+  }
+
   // Detect natural-language queries vs direct street/ZIP/BBL lookups
   function isNaturalLanguageQuery(raw) {
     const q = raw.trim();
     if (!q || /^\d{5}$/.test(q) || /^\d{10}$/.test(q)) return false;
     const lower = q.toLowerCase();
-    if (/\b(near|by|around|under|below|less than|over|above|cheap|cheapest|affordable|clean|best|worst|no rats|no pests|no mice|no roaches|no heat|no bugs|bedbug|open listing|available|vacant|map|walk|within|grade [a-f]|421-?a|j-?51)\b|\$\d/i.test(lower)) {
+    if (/\b(near|by|around|under|below|less than|over|above|cheap|cheapest|affordable|clean|best|worst|no rats|no pests|no mice|no roaches|no heat|no bugs|bedbug|open listing|available|vacant|map|walk|within|grade [a-f]|421-?a|j-?51|train|trains|subway|line|lines|off the|on the)\b|\$\d/i.test(lower)) {
       return true;
     }
+    if (extractSubwayLines(q)) return true;
     // 4+ words without starting like a street address ("235 EAST 92 ST")
     const words = lower.split(/\s+/);
     if (words.length >= 4 && !/^\d+/.test(words[0])) return true;
@@ -1897,6 +2068,7 @@
       neighborhood: null,
       landmark: null,
       radius_mi: null,
+      subway_lines: extractSubwayLines(raw),
       grades: null,
       rent_min: null,
       rent_max: null,
@@ -1995,6 +2167,7 @@
     if (f.boro && f.boro !== 'all' && BOROUGHS[f.boro]) parts.push(BOROUGHS[f.boro].name);
     else if (f.boro === 'all') parts.push('All NYC');
     if (f.landmark && LANDMARK_MAP.has(f.landmark)) parts.push(`Near ${LANDMARK_MAP.get(f.landmark).name} (${f.radius_mi || 0.5} mi)`);
+    if (f.subway_lines && f.subway_lines.length > 0) parts.push(`Subway: ${f.subway_lines.join(', ')}`);
     if (f.rent_max) parts.push(`≤ ${formatRentK(f.rent_max)}`);
     if (f.rent_min) parts.push(`≥ ${formatRentK(f.rent_min)}`);
     if (f.grades) parts.push(`Grade ${f.grades.join('/')}`);
@@ -2004,7 +2177,7 @@
     if (f.flags.no_open_c) parts.push('Zero Open C');
 
     const hasAnyFilter = Boolean(
-      f.boro || f.landmark || f.rent_min || f.rent_max || f.grades || f.sort || f.view || Object.keys(f.flags).length > 0
+      f.boro || f.landmark || (f.subway_lines && f.subway_lines.length > 0) || f.rent_min || f.rent_max || f.grades || f.sort || f.view || Object.keys(f.flags).length > 0
     );
     if (!hasAnyFilter) {
       f.text_query = raw.trim();
@@ -2042,9 +2215,20 @@
     state.topRatedMode = false;
     state.savedBeforeTopRated = null;
     state.grades.clear();
+    state.subwayMask = 0;
     for (const k in state.toggles) state.toggles[k] = false;
     state.rentFilterMin = RENT_SLIDER_MIN;
     state.rentFilterMax = RENT_SLIDER_MAX;
+
+    // Subway lines
+    if (Array.isArray(filters.subway_lines)) {
+      let sm = 0;
+      for (const line of filters.subway_lines) {
+        const canon = normalizeSubwayToken(line);
+        if (canon) sm = (sm | (SUBWAY_LINE_BIT.get(canon) || 0)) >>> 0;
+      }
+      state.subwayMask = sm;
+    }
 
     // Grades
     if (Array.isArray(filters.grades)) {
@@ -2182,6 +2366,7 @@
     state.rentFilterMax = RENT_SLIDER_MAX;
     state.groupByNbhd = false;
     state.grades.clear();
+    state.subwayMask = 0;
     for (const k in state.toggles) state.toggles[k] = false;
     state.topRatedMode = false;
     state.savedBeforeTopRated = null;
@@ -2337,6 +2522,17 @@
     document.querySelectorAll('.toggle-btn[data-grade]').forEach((btn) => {
       btn.addEventListener('click', () => toggleGradeFilter(btn.dataset.grade));
     });
+
+    if (dom.subwayFilterBar) {
+      dom.subwayFilterBar.addEventListener('click', (e) => {
+        const btn = e.target.closest('.subway-filter-btn[data-subway]');
+        if (!btn) return;
+        const bit = SUBWAY_LINE_BIT.get(btn.dataset.subway) || 0;
+        if (!bit) return;
+        state.subwayMask = (state.subwayMask ^ bit) >>> 0;
+        applyFiltersAndRender(true, true);
+      });
+    }
 
     dom.gradeDistBar.addEventListener('click', (e) => {
       const seg = e.target.closest('.dist-seg');

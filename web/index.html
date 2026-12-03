@@ -84,8 +84,8 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="./vendor/leaflet.min.css?v=0.9.0">
-  <link rel="stylesheet" href="./styles.css?v=0.9.0">
+  <link rel="stylesheet" href="./vendor/leaflet.min.css?v=1.0.0">
+  <link rel="stylesheet" href="./styles.css?v=1.0.0">
 </head>
 <body>
   <a class="skip-link" href="#workspace-main">Skip to apartment map</a>
@@ -289,7 +289,61 @@
               </div>
             </div>
 
-            <!-- 5. Location & List Order -->
+            <!-- 5. MTA Subway Lines -->
+            <div class="filter-section filter-section-wide">
+              <div class="filter-section-head">
+                <span class="filter-section-label">Subway Lines</span>
+                <span id="subway-filter-readout" class="filter-help-inline">Filter buildings near an MTA station</span>
+              </div>
+              <div class="subway-filter-bar" id="subway-filter-bar" role="group" aria-label="Filter by NYC subway lines">
+                <div class="subway-trunk" aria-label="1 2 3 lines">
+                  <button type="button" class="subway-filter-btn" data-subway="1" aria-pressed="false" aria-label="1 train"><span class="mta-bullet mta-red" aria-hidden="true">1</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="2" aria-pressed="false" aria-label="2 train"><span class="mta-bullet mta-red" aria-hidden="true">2</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="3" aria-pressed="false" aria-label="3 train"><span class="mta-bullet mta-red" aria-hidden="true">3</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="4 5 6 lines">
+                  <button type="button" class="subway-filter-btn" data-subway="4" aria-pressed="false" aria-label="4 train"><span class="mta-bullet mta-green" aria-hidden="true">4</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="5" aria-pressed="false" aria-label="5 train"><span class="mta-bullet mta-green" aria-hidden="true">5</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="6" aria-pressed="false" aria-label="6 train"><span class="mta-bullet mta-green" aria-hidden="true">6</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="7 line">
+                  <button type="button" class="subway-filter-btn" data-subway="7" aria-pressed="false" aria-label="7 train"><span class="mta-bullet mta-purple" aria-hidden="true">7</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="A C E lines">
+                  <button type="button" class="subway-filter-btn" data-subway="A" aria-pressed="false" aria-label="A train"><span class="mta-bullet mta-blue" aria-hidden="true">A</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="C" aria-pressed="false" aria-label="C train"><span class="mta-bullet mta-blue" aria-hidden="true">C</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="E" aria-pressed="false" aria-label="E train"><span class="mta-bullet mta-blue" aria-hidden="true">E</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="B D F M lines">
+                  <button type="button" class="subway-filter-btn" data-subway="B" aria-pressed="false" aria-label="B train"><span class="mta-bullet mta-orange" aria-hidden="true">B</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="D" aria-pressed="false" aria-label="D train"><span class="mta-bullet mta-orange" aria-hidden="true">D</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="F" aria-pressed="false" aria-label="F train"><span class="mta-bullet mta-orange" aria-hidden="true">F</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="M" aria-pressed="false" aria-label="M train"><span class="mta-bullet mta-orange" aria-hidden="true">M</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="G line">
+                  <button type="button" class="subway-filter-btn" data-subway="G" aria-pressed="false" aria-label="G train"><span class="mta-bullet mta-lime" aria-hidden="true">G</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="J Z lines">
+                  <button type="button" class="subway-filter-btn" data-subway="J" aria-pressed="false" aria-label="J train"><span class="mta-bullet mta-brown" aria-hidden="true">J</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="Z" aria-pressed="false" aria-label="Z train"><span class="mta-bullet mta-brown" aria-hidden="true">Z</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="L line">
+                  <button type="button" class="subway-filter-btn" data-subway="L" aria-pressed="false" aria-label="L train"><span class="mta-bullet mta-silver" aria-hidden="true">L</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="N Q R W lines">
+                  <button type="button" class="subway-filter-btn" data-subway="N" aria-pressed="false" aria-label="N train"><span class="mta-bullet mta-yellow" aria-hidden="true">N</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="Q" aria-pressed="false" aria-label="Q train"><span class="mta-bullet mta-yellow" aria-hidden="true">Q</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="R" aria-pressed="false" aria-label="R train"><span class="mta-bullet mta-yellow" aria-hidden="true">R</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="W" aria-pressed="false" aria-label="W train"><span class="mta-bullet mta-yellow" aria-hidden="true">W</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="Shuttle and Staten Island Railway">
+                  <button type="button" class="subway-filter-btn" data-subway="S" aria-pressed="false" aria-label="S shuttle"><span class="mta-bullet mta-gray" aria-hidden="true">S</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="SIR" aria-pressed="false" aria-label="Staten Island Railway"><span class="mta-bullet mta-blue mta-sir" aria-hidden="true">SIR</span></button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 6. Location & List Order -->
             <div class="filter-section filter-section-wide">
               <div class="filter-section-head">
                 <span class="filter-section-label">Location &amp; List Order</span>
@@ -598,6 +652,12 @@
         </div>
       </div>
 
+      <div id="drawer-transit-bar" class="drawer-transit-bar" aria-label="Closest NYC subway station" hidden>
+        <span class="transit-bar-label">Subway</span>
+        <div id="drawer-transit-bullets" class="drawer-transit-bullets"></div>
+        <span id="drawer-transit-station" class="drawer-transit-station"></span>
+      </div>
+
       <div id="drawer-search-links" class="drawer-search-links" aria-label="Search external apartment listings">
         <span class="search-links-label">Search Listings</span>
         <div class="search-links-group">
@@ -683,8 +743,8 @@
     </div>
   </dialog>
 
-  <script src="./vendor/leaflet.min.js?v=0.9.0" defer></script>
-  <script src="./map.js?v=0.9.0" defer></script>
-  <script src="./app.js?v=0.9.0" defer></script>
+  <script src="./vendor/leaflet.min.js?v=1.0.0" defer></script>
+  <script src="./map.js?v=1.0.0" defer></script>
+  <script src="./app.js?v=1.0.0" defer></script>
 </body>
 </html>

@@ -713,6 +713,108 @@ p {
   font-weight: 500;
 }
 
+/* Authentic NYC MTA Subway Line Bullets & Filter Bar */
+.subway-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.65rem;
+}
+
+.subway-trunk {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+}
+
+.subway-filter-btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 0.2rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  transition: background-color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out),
+              opacity var(--dur-fast) var(--ease-out),
+              transform var(--dur-fast) var(--ease-out);
+}
+
+.subway-filter-btn:active {
+  transform: scale(0.96);
+}
+
+.subway-filter-btn[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.subway-filter-bar.has-selection .subway-filter-btn[aria-pressed="false"] {
+  opacity: 0.5;
+}
+
+.mta-bullet {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  flex-shrink: 0;
+}
+
+.mta-sir {
+  width: auto;
+  min-width: 34px;
+  padding: 0 0.32rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.01em;
+}
+
+.mta-bullet-sm {
+  width: 22px;
+  height: 22px;
+  font-size: 0.78rem;
+}
+
+.mta-bullet-sm.mta-sir {
+  width: auto;
+  min-width: 28px;
+  padding: 0 0.28rem;
+  font-size: 0.72rem;
+}
+
+.mta-bullet-xs {
+  width: 19px;
+  height: 19px;
+  font-size: 0.72rem;
+}
+
+.mta-bullet-xs.mta-sir {
+  width: auto;
+  min-width: 26px;
+  padding: 0 0.22rem;
+  font-size: 0.72rem;
+}
+
+.mta-red    { background: #ee352e; color: #ffffff; }
+.mta-green  { background: #00933c; color: #ffffff; }
+.mta-purple { background: #b933ad; color: #ffffff; }
+.mta-blue   { background: #0039a6; color: #ffffff; }
+.mta-orange { background: #ff6319; color: #ffffff; }
+.mta-lime   { background: #6cbe45; color: #0f172a; }
+.mta-brown  { background: #996633; color: #ffffff; }
+.mta-silver { background: #a7a9ac; color: #0f172a; }
+.mta-yellow { background: #fccc0a; color: #0f172a; }
+.mta-gray   { background: #808183; color: #ffffff; }
+
 .filters-panel-footer {
   display: flex;
   align-items: center;
@@ -1539,6 +1641,13 @@ p {
   display: none;
 }
 
+.map-tip-subway {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  flex-shrink: 0;
+}
+
 .map-tip-text {
   min-width: 0;
   overflow: hidden;
@@ -2297,6 +2406,52 @@ p {
   margin-left: auto;
 }
 
+/* Closest Subway Station Band inside Inspector Drawer */
+.drawer-transit-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.65rem;
+  padding: 0.55rem 1.25rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.drawer-transit-bar[hidden] {
+  display: none;
+}
+
+.transit-bar-label {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.drawer-transit-bullets {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.drawer-transit-station {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.drawer-transit-walk {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
 /* External Listing Search Deep-Links Strip (Always Visible) */
 .drawer-search-links {
   display: flex;
@@ -2808,6 +2963,7 @@ p {
   .secondary-btn:hover,
   .ext-search-link:hover,
   .filters-toggle-btn:hover,
+  .subway-filter-btn:hover,
   .avail-seg-btn:not([aria-pressed="true"]):hover,
   .toggle-btn:not([aria-pressed="true"]):hover {
     background-color: var(--surface-hover);
@@ -3155,6 +3311,7 @@ p {
 
   .drawer-header,
   .drawer-actions-bar,
+  .drawer-transit-bar,
   .drawer-search-links,
   .drawer-body {
     padding-left: 0.95rem;

@@ -11,6 +11,13 @@ const VALID_GRADES = new Set(['A', 'B', 'C', 'D', 'F']);
 const VALID_SORTS = new Set(['best', 'worst', 'units', 'open_c', 'rent_asc', 'rent_desc', 'dist']);
 const VALID_VIEWS = new Set(['list', 'map']);
 
+const SUBWAY_LINES = [
+  '1', '2', '3', '4', '5', '6', '7',
+  'A', 'B', 'C', 'D', 'E', 'F', 'G',
+  'J', 'L', 'M', 'N', 'Q', 'R', 'S', 'W', 'Z', 'SIR',
+];
+const SUBWAY_LINE_ORDER = new Map(SUBWAY_LINES.map((l, idx) => [l, idx]));
+
 // Canonical landmark IDs matching web/app.js LANDMARKS exactly, plus common LLM/hyphen aliases.
 const LANDMARK_META = {
   penn_station: { boro: 'mn', label: 'Penn Station' },
@@ -174,6 +181,7 @@ Output ONLY valid raw JSON (no markdown fences, no commentary) with this exact s
   "neighborhood": string|null,
   "landmark": "penn_station"|"port_authority"|"grand_central"|"times_square"|"union_square"|"w4th_st"|"wall_street"|"little_italy"|"central_park_south"|"columbia"|"williamsburg"|"downtown_bk"|"prospect_park"|"astoria"|"lic_court_sq"|"flushing"|"yankee_stadium"|"st_george_ferry"|null,
   "radius_mi": 0.25|0.5|1.0|null,
+  "subway_lines": ["1"|"2"|"3"|"4"|"5"|"6"|"7"|"A"|"B"|"C"|"D"|"E"|"F"|"G"|"J"|"L"|"M"|"N"|"Q"|"R"|"S"|"W"|"Z"|"SIR"]|null,
   "grades": ["A","B","C","D","F"]|null,
   "rent_min": number|null,
   "rent_max": number|null,
@@ -196,8 +204,9 @@ Rules:
 - "good heat", "no heat issues", "warm", "hot water" => flags.no_heat:true.
 - "available", "open listings", "for rent", "vacant", "apartments open now" => flags.open_listings:true.
 - "under $3500", "max 3.5k", "<=3500" => rent_max:3500. "over 2000", "2k-4k" => rent_min:2000, rent_max:4000.
+- If user mentions NYC subway lines (e.g. "near the L train" => ["L"], "off the N/W" => ["N","W"], "1/2/3" => ["1","2","3"], "A C E" => ["A","C","E"], "7 train" => ["7"], "G line" => ["G"], "Staten Island Railway" => ["SIR"]), set subway_lines to those canonical line codes; otherwise null. Never confuse "Grade A" or "A/C" (air conditioning) or "W/D" (washer/dryer) with subway lines.
 - If user names a famous landmark (Penn Station, Port Authority, Union Square, W 4th / NYU / Wash Sq, Wall St, Little Italy, Grand Central, Times Sq, Central Park, Columbia, Williamsburg Bedford, Barclays / Downtown BK / DUMBO, Prospect Park, Astoria, LIC / Court Sq, Flushing, Yankee Stadium, St George Ferry), set landmark and radius_mi (default 0.5; "steps/quarter mile" => 0.25; "within a mile" => 1.0). Prefer landmark over neighborhood when "near <landmark>" is asked.
-- CRITICAL: text_query MUST be null UNLESS the user typed a specific street address (e.g. "235 E 92", "Broadway"), 5-digit NYC ZIP code ("10003"), or 10-digit BBL. Never put adjectives or neighborhood/landmark names in text_query.`;
+- CRITICAL: text_query MUST be null UNLESS the user typed a specific street address (e.g. "235 E 92", "Broadway"), 5-digit NYC ZIP code ("10003"), or 10-digit BBL. Never put adjectives, subway lines, or neighborhood/landmark names in text_query.`;
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -261,10 +270,94 @@ function sanitizeTextQuery(raw) {
   if (/^\d{5}$/.test(s) || /^\d{10}$/.test(s)) return s;
   if (/^\d+[-\s]?\d*\s+[a-z0-9]/i.test(s)) return s;
   if (/\b(st|street|ave|avenue|blvd|boulevard|rd|road|pl|place|pkwy|broadway|bowery|dr|drive|ct|court|ln|lane|ter|terrace|concourse)\b/i.test(s)) {
-    const filler = /\b(clean|apartment|apartments|under|near|with|no|rats|mice|pests|heat|cheap|best|worst|open|available|rent|stabilized)\b/i;
+    const filler = /\b(clean|apartment|apartments|under|near|with|no|rats|mice|pests|heat|cheap|best|worst|open|available|rent|stabilized|train|trains|subway|line|lines)\b/i;
     if (!filler.test(s)) return s;
   }
   return null;
+}
+
+function normalizeSubwayToken(raw) {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+  let tok = String(raw)
+    .trim()
+    .toUpperCase()
+    .replace(/\s+(?:TRAINS?|LINES?|SUBWAYS?)$/, '')
+    .trim();
+  if (!tok) return null;
+  if (tok === 'GS' || tok === 'FS' || tok === 'H' || tok === 'SR' || tok === 'SHUTTLE') tok = 'S';
+  else if (tok === 'SI' || tok === 'SIR' || tok === 'STATEN ISLAND RAILWAY') tok = 'SIR';
+  else if (tok === '5X') tok = '5';
+  else if (tok === '6X') tok = '6';
+  else if (tok === '7X') tok = '7';
+  else if (tok === 'FX') tok = 'F';
+  return SUBWAY_LINE_ORDER.has(tok) ? tok : null;
+}
+
+function normalizeSubwayLines(raw) {
+  if (!raw) return null;
+  const items = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? raw.split(/[\s/,&-]+/)
+      : [];
+  const found = new Set();
+  for (const item of items) {
+    const canon = normalizeSubwayToken(item);
+    if (canon) found.add(canon);
+  }
+  if (found.size === 0) return null;
+  return Array.from(found).sort((a, b) => SUBWAY_LINE_ORDER.get(a) - SUBWAY_LINE_ORDER.get(b));
+}
+
+function extractSubwayLines(q) {
+  const found = new Set();
+  const addTokens = (str) => {
+    for (const part of str.split(/[\s/,&-]+/)) {
+      if (!part || /^(?:OR|AND|THE)$/i.test(part)) continue;
+      const c = normalizeSubwayToken(part);
+      if (c) found.add(c);
+    }
+  };
+
+  if (/\bstaten\s+island\s+rail(?:way|road)\b|\bsir\b/i.test(q)) {
+    found.add('SIR');
+  }
+
+  // 1. Canonical multi-line MTA trunk groups (space-separated, e.g. "A C E", "B D F M", "N Q R W", "1 2 3", "4 5 6", "J Z")
+  const trunkRe = /\b(1\s+2\s+3|4\s+5\s+6|A\s+C\s+E|B\s+D\s+F\s+M|N\s+Q\s+R\s+W|N\s+Q\s+R|J\s+Z|N\s+W|F\s+G)\b/gi;
+  for (const m of q.matchAll(trunkRe)) {
+    addTokens(m[1]);
+  }
+
+  // 2. Slash-separated line groups: "N/W", "1/2/3", "A/C/E", "B/D/F/M", "4/5/6", "J/Z"
+  //    Guard against "W/D" (washer/dryer), bare "A/C" (air conditioning), and "Grade A/B".
+  const slashRe = /(?<!grades?\s)\b([1-7ABCDEFGJLMNQRSWZ](?:\s*\/\s*[1-7ABCDEFGJLMNQRSWZ])+)\b/gi;
+  for (const m of q.matchAll(slashRe)) {
+    const compact = m[1].replace(/\s+/g, '').toUpperCase();
+    const idx = m.index || 0;
+    const before = q.slice(Math.max(0, idx - 14), idx).toLowerCase();
+    const after = q.slice(idx + m[0].length, idx + m[0].length + 16).toLowerCase();
+    if (/grades?\s*$/.test(before)) continue;
+    if (compact === 'W/D' && !/^\s*(?:trains?|lines?|subways?)\b/.test(after)) continue;
+    if (compact === 'A/C' && !/(?:the|off|near|on|by)\s+$/.test(before) && !/^\s*(?:trains?|lines?|subways?)\b/.test(after)) continue;
+    addTokens(m[1]);
+  }
+
+  // 3. Explicit "<line(s)> train / line / subway": e.g. "L train", "7 train", "G line", "F or G train", "A, C, E subway"
+  const suffixRe = /\b((?:[1-7ABCDEFGJLMNQRSWZ]|SIR)(?:\s*(?:[\/,&]|\bor\b|\band\b)\s*(?:[1-7ABCDEFGJLMNQRSWZ]|SIR))*)\s+(?:trains?|lines?|subways?)\b/gi;
+  for (const m of q.matchAll(suffixRe)) {
+    addTokens(m[1]);
+  }
+
+  // 4. Transit preposition phrases: "near the L", "off the N/W", "by the 6", "on the G", "along the F"
+  //    Exclude street/landmark suffixes like "near the W 4th St" or "on the East Side".
+  const prepRe = /\b(?:near|off|on|by|along|close\s+to|steps\s+from|walk\s+to)\s+the\s+((?:[1-7ABCDEFGJLMNQRSWZ]|SIR)(?:\s*(?:[\/,&]|\bor\b|\band\b)\s*(?:[1-7ABCDEFGJLMNQRSWZ]|SIR))*)\b(?!\s*(?:st|street|ave|avenue|blvd|rd|pl|dr|pk|park|sq|square|side|river|village|bronx|rockaways|\d+(?:st|nd|rd|th)))\b/gi;
+  for (const m of q.matchAll(prepRe)) {
+    addTokens(m[1]);
+  }
+
+  if (found.size === 0) return null;
+  return Array.from(found).sort((a, b) => SUBWAY_LINE_ORDER.get(a) - SUBWAY_LINE_ORDER.get(b));
 }
 
 // Deterministic lexical extraction merged as a safety floor so obvious signals never drop.
@@ -275,6 +368,7 @@ function extractDeterministicSignals(q) {
     landmark: null,
     neighborhood: null,
     radius_mi: null,
+    subway_lines: extractSubwayLines(q),
     grades: null,
     rent_min: null,
     rent_max: null,
@@ -312,6 +406,18 @@ function extractDeterministicSignals(q) {
       // If user said "near williamsburg" -> landmark; plain "in williamsburg" works great either way
       out.landmark = id;
       break;
+    }
+  }
+
+  if (!out.landmark) {
+    const normQ = ` ${lower.replace(/[^a-z0-9]+/g, ' ').trim()} `;
+    let bestKeyLen = 0;
+    for (const [key, entry] of NEIGHBORHOOD_INDEX.entries()) {
+      if (key.length >= 4 && key.length > bestKeyLen && normQ.includes(` ${key} `)) {
+        out.neighborhood = entry.canonical;
+        if (!out.boro) out.boro = entry.boro;
+        bestKeyLen = key.length;
+      }
     }
   }
 
@@ -399,6 +505,9 @@ function buildSummary(filters) {
   } else if (filters.neighborhood) {
     parts.push(filters.neighborhood);
   }
+  if (Array.isArray(filters.subway_lines) && filters.subway_lines.length > 0) {
+    parts.push(`Subway: ${filters.subway_lines.join(', ')}`);
+  }
   if (filters.rent_min && filters.rent_max) {
     parts.push(`$${filters.rent_min.toLocaleString()}–$${filters.rent_max.toLocaleString()}/mo`);
   } else if (filters.rent_max) {
@@ -425,9 +534,14 @@ function sanitizeAndMerge(llmObj, det, currentBoro) {
   const src = llmObj && typeof llmObj === 'object' ? llmObj : {};
 
   let landmark = normalizeLandmark(src.landmark) || det.landmark || null;
-  let nbhdEntry = normalizeNeighborhood(src.neighborhood);
+  let nbhdEntry = normalizeNeighborhood(src.neighborhood || det.neighborhood);
   // If landmark is set, only keep neighborhood if user didn't ask for proximity around that landmark
   let neighborhood = landmark ? null : (nbhdEntry ? nbhdEntry.canonical : null);
+
+  let subway_lines = normalizeSubwayLines([
+    ...(normalizeSubwayLines(src.subway_lines) || []),
+    ...(det.subway_lines || []),
+  ]);
 
   let boro = typeof src.boro === 'string' && VALID_BOROS.has(src.boro.toLowerCase())
     ? src.boro.toLowerCase()
@@ -436,6 +550,10 @@ function sanitizeAndMerge(llmObj, det, currentBoro) {
     boro = LANDMARK_META[landmark].boro;
   } else if (nbhdEntry) {
     boro = nbhdEntry.boro;
+  } else if (!boro && subway_lines && subway_lines.length === 1 && subway_lines[0] === 'SIR') {
+    boro = 'si';
+  } else if (!boro && subway_lines && subway_lines.length === 1 && subway_lines[0] === 'G' && currentBoro === 'mn') {
+    boro = 'all';
   } else if (!boro && currentBoro && VALID_BOROS.has(currentBoro)) {
     boro = currentBoro;
   }
@@ -487,6 +605,7 @@ function sanitizeAndMerge(llmObj, det, currentBoro) {
     neighborhood,
     landmark,
     radius_mi,
+    subway_lines: subway_lines || null,
     grades,
     rent_min,
     rent_max,

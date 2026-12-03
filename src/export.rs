@@ -13,8 +13,8 @@ use crate::models::{
     AggregateStats, ApartmentDetail, BOROUGH_SHARD_COLUMNS, BedbugSummary, Borough, BoroughRow,
     BoroughShard, BoroughSummary, BuildingDetail, ComplaintSummary, DetailShardMap, GradeCounts,
     IssueCounts, LeaderboardEntry, LotDetail, MetaFile, OpenListing, OpenListingDetail,
-    RentEstimate, ScoreBreakdown, ViolationSummary, ZipRentBenchmark, beds_mask,
-    beds_mask_from_iter, detail_bucket_hex, flags, make_hpd_url, rent_source,
+    RentEstimate, ScoreBreakdown, SubwaySummary, ViolationSummary, ZipRentBenchmark, beds_mask,
+    beds_mask_from_iter, detail_bucket_hex, flags, make_hpd_url, rent_source, subway,
 };
 use crate::scoring::{
     BldgLookup, col_str, compute_pk_ranges, is_status_open, open_readonly_wal, parse_bbl_u64,
@@ -50,6 +50,9 @@ struct LotRow {
     lat: Option<f64>,
     lon: Option<f64>,
     neighborhood: Option<String>,
+    subway_mask: u32,
+    subway_station: Option<String>,
+    subway_dist_mi: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -142,12 +145,13 @@ fn export_db_impl(
     fs::create_dir_all(&details_dir)
         .with_context(|| format!("failed to create {}", details_dir.display()))?;
 
-    // 1. Load parent lots (including v0.3 lat/lon/neighborhood)
+    // 1. Load parent lots (including v0.3 lat/lon/neighborhood & v1.0 closest subway)
     let mut lots_by_bbl: HashMap<u64, LotRow> = HashMap::with_capacity(55_000);
     {
         let mut stmt = conn.prepare(
             "SELECT bbl, borough, block, lot, zipcode, city, dhcr_building_count,
-                    pluto_units_res, year_built, owner_name, lat, lon, neighborhood
+                    pluto_units_res, year_built, owner_name, lat, lon, neighborhood,
+                    subway_mask, subway_station, subway_dist_mi
              FROM bbl_lots",
         )?;
         let mut rows = stmt.query([])?;
@@ -169,6 +173,18 @@ fn export_db_impl(
                 .get::<_, Option<String>>(12)?
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
+            let subway_mask = row
+                .get::<_, Option<i64>>(13)?
+                .filter(|&v| v > 0)
+                .map(|v| (v as u32) & ((1u32 << 24) - 1))
+                .unwrap_or(0);
+            let subway_station = row
+                .get::<_, Option<String>>(14)?
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let subway_dist_mi = row
+                .get::<_, Option<f64>>(15)?
+                .filter(|v| v.is_finite() && *v >= 0.0);
 
             let lot = LotRow {
                 borough: row.get(1)?,
@@ -192,6 +208,9 @@ fn export_db_impl(
                 lat,
                 lon,
                 neighborhood,
+                subway_mask,
+                subway_station,
+                subway_dist_mi,
             };
             lots_by_bbl.insert(bbl_num, lot);
         }
@@ -625,6 +644,7 @@ fn export_db_impl(
                     .and_then(|l| l.lon)
                     .map(|v| (v * 10_000.0).round() as i32)
                     .unwrap_or(0);
+                let subway_mask = lot_opt.map(|l| l.subway_mask).unwrap_or(0);
 
                 BoroughRow(
                     b.bldg_id.clone(),
@@ -648,6 +668,7 @@ fn export_db_impl(
                     lat_e4,
                     lon_e4,
                     b_mask,
+                    subway_mask,
                 )
             })
             .collect();
@@ -791,6 +812,20 @@ fn export_db_impl(
             });
         }
 
+        let closest_subway = match (lot.subway_station.as_ref(), lot.subway_dist_mi) {
+            (Some(station), Some(dist)) if lot.subway_mask != 0 => {
+                let dist_mi = ((dist * 100.0).round() / 100.0) as f32;
+                let walk_min = (dist * 20.0).round().max(1.0) as u16;
+                Some(SubwaySummary {
+                    station: station.clone(),
+                    lines: subway::mask_to_lines(lot.subway_mask),
+                    dist_mi,
+                    walk_min,
+                })
+            }
+            _ => None,
+        };
+
         let hex = detail_bucket_hex(&bbl);
         let bucket_idx = usize::from_str_radix(&hex, 16).unwrap_or(0);
         buckets[bucket_idx].insert(
@@ -809,6 +844,7 @@ fn export_db_impl(
                 year_built: lot.year_built,
                 owner: lot.owner_name.clone(),
                 lot_units_res: lot.pluto_units_res,
+                closest_subway,
                 buildings: lot_buildings,
             },
         );
@@ -1559,6 +1595,17 @@ mod tests {
             )],
         )
         .unwrap();
+        let q_6_mask = subway::routes_str_to_mask("Q 6");
+        db::update_lot_subway_batch(
+            &mut conn,
+            &[(
+                "1015380021".to_string(),
+                q_6_mask,
+                "96 St".to_string(),
+                0.184,
+            )],
+        )
+        .unwrap();
         db::upsert_zip_rent_benchmarks(
             &mut conn,
             &[ZipRentBenchmark {
@@ -1605,6 +1652,7 @@ mod tests {
         assert_eq!(mn.rows[0].18, 407822);
         assert_eq!(mn.rows[0].19, -739511);
         assert_eq!(mn.rows[0].20, beds_mask::BR1);
+        assert_eq!(mn.rows[0].21, q_6_mask);
 
         let bucket_hex = detail_bucket_hex("1015380021");
         assert_eq!(bucket_hex, "51");
@@ -1616,6 +1664,11 @@ mod tests {
         assert_eq!(lot_detail.neighborhood.as_deref(), Some("Upper East Side"));
         assert_eq!(lot_detail.lat, Some(40.7822));
         assert_eq!(lot_detail.lon, Some(-73.9511));
+        let sub = lot_detail.closest_subway.as_ref().unwrap();
+        assert_eq!(sub.station, "96 St");
+        assert_eq!(sub.lines, vec!["6", "Q"]);
+        assert_eq!(sub.dist_mi, 0.18);
+        assert_eq!(sub.walk_min, 4);
         assert_eq!(lot_detail.buildings.len(), 1);
         let bd = &lot_detail.buildings[0];
         assert_eq!(

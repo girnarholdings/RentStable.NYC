@@ -69,6 +69,9 @@ Base endpoint: `https://data.cityofnewyork.us/resource/<id>.csv` (or `.json`). A
 5. **HPD Bedbug Reporting (`wz6d-d3jb`, ~727k rows)**:
    - **CRITICAL TYPO IN NYC OPEN DATA**: Start date is `filing_period_start_date` (single `l`), end date is **`filling_period_end_date`** (**DOUBLE `l`**)!
    - Exact fields: `building_id`, `registration_id`, `borough`, `house_number`, `street_name`, `postcode`, `of_dwelling_units`, `infested_dwelling_unit_count`, `eradicated_unit_count`, `re_infested_dwelling_unit`, `filing_date`, `filing_period_start_date`, `filling_period_end_date`, `bin`, `bbl`.
+6. **NY State Open Data MTA Subway Stations (`https://data.ny.gov/resource/39hk-dx4f.json?$limit=1000`, ~496 stations)**:
+   - Exact fields: `stop_name`, `daytime_routes`, `gtfs_latitude`, `gtfs_longitude`.
+   - Joined via Haversine distance (`sync-subway`) into `bbl_lots` (`subway_mask INTEGER DEFAULT 0`, `subway_station TEXT`, `subway_dist_mi REAL`): `subway_mask` unions all lines at stations within `0.5 mi` (~10 min walk), always including the closest station's lines even when `> 0.5 mi`.
 
 ---
 
@@ -118,6 +121,11 @@ Defined in `nyc_rs_index::models::flags` and stored in `building_scores.flags` a
 - `C`: `60.0 ..  75.0`
 - `D`: `42.0 ..  60.0`
 - `F`: ` 0.0 ..  42.0`
+
+**Canonical 24-Bit Subway Line Bitmask** (`models::subway::SUBWAY_LINES`, `u32`, stored at `BoroughRow.21`):
+- Ordered array (`bit i = 1u32 << i`):
+  `0:"1"`, `1:"2"`, `2:"3"`, `3:"4"`, `4:"5"`, `5:"6"`, `6:"7"`, `7:"A"`, `8:"B"`, `9:"C"`, `10:"D"`, `11:"E"`, `12:"F"`, `13:"G"`, `14:"J"`, `15:"L"`, `16:"M"`, `17:"N"`, `18:"Q"`, `19:"R"`, `20:"S"`, `21:"W"`, `22:"Z"`, `23:"SIR"`.
+- Shuttle normalization (`subway::line_to_bit`): `"GS"`, `"FS"`, `"H"`, `"SR"` -> `"S"`; `"SI"`, `"SIR"` -> `"SIR"`.
 
 ---
 
@@ -173,7 +181,7 @@ All serde structs live in `src/models.rs` (`MetaFile`, `BoroughShard`, `BoroughR
 Keys in `boroughs` are `"mn"`, `"bx"`, `"bk"`, `"qn"`, `"si"`. `top_buildings` has up to 20 highest-scoring buildings in that borough (preferring buildings with known registered units >= 6 so real multi-family buildings headline the leaderboard); `worst_buildings` has up to 20 lowest-scoring buildings.
 
 ### 4.2 `web/data/<boro>.json` (`mn.json`, `bx.json`, `bk.json`, `qn.json`, `si.json` — `models::BoroughShard`)
-Compact 21-element positional tuple rows (`BoroughRow`) + deduplicated `neighborhoods` lookup table for `<10ms` `JSON.parse`, `<2ms` landmark proximity distance filter, and compact Brotli shards:
+Compact 22-element positional tuple rows (`BoroughRow`) + deduplicated `neighborhoods` lookup table for `<10ms` `JSON.parse`, `<2ms` landmark/subway filtering, and compact Brotli shards:
 ```json
 {
   "boro": "mn",
@@ -181,11 +189,11 @@ Compact 21-element positional tuple rows (`BoroughRow`) + deduplicated `neighbor
   "columns": [
     "id", "bbl", "addr", "addr2", "zip", "units", "score", "grade", "flags",
     "open_c", "heat", "pests", "bedbugs", "lot_bldgs",
-    "rent_min", "rent_max", "rent_source", "nbhd_idx", "lat_e4", "lon_e4", "beds_mask"
+    "rent_min", "rent_max", "rent_source", "nbhd_idx", "lat_e4", "lon_e4", "beds_mask", "subway_mask"
   ],
   "neighborhoods": ["", "Chelsea", "East Village", "Upper East Side", "Upper West Side"],
   "rows": [
-    ["1015380021-01", "1015380021", "235 EAST 92 ST", "", "10128", 48, 88.5, "A", 0, 0, 0, 0, 0, 1, 2950, 3680, 3, 3, 407821, -739514, 6]
+    ["1015380021-01", "1015380021", "235 EAST 92 ST", "", "10128", 48, 88.5, "A", 0, 0, 0, 0, 0, 1, 2950, 3680, 3, 3, 407821, -739514, 6, 262200]
   ]
 }
 ```
@@ -193,7 +201,7 @@ Compact 21-element positional tuple rows (`BoroughRow`) + deduplicated `neighbor
 - `neighborhoods[0]` is ALWAYS `""` (Unknown / unmapped).
 - `neighborhoods[1..]` are the sorted unique neighborhood names in that borough (`shard.neighborhoods[row[17]]`).
 
-**Exact Positional Indices (`row[0..20]`)**:
+**Exact Positional Indices (`row[0..21]`)**:
 - `row[0]`: `id` (`string`, e.g. `"1015380021-01"`)
 - `row[1]`: `bbl` (`string`, 10-digit BBL)
 - `row[2]`: `addr` (`string`, primary street address)
@@ -215,6 +223,7 @@ Compact 21-element positional tuple rows (`BoroughRow`) + deduplicated `neighbor
 - `row[18]`: `lat_e4` (`number`, `Math.round(lat * 10000)` e.g. `407821` = `40.7821°N`, ~11m precision; `0` if missing)
 - `row[19]`: `lon_e4` (`number`, `Math.round(lon * 10000)` e.g. `-739514` = `-73.9514°W`, ~8m precision; `0` if missing)
 - `row[20]`: `beds_mask` (`number`, `u8` bitmask `models::beds_mask`: `1`=Studio, `2`=1BR, `4`=2BR, `8`=3BR+; `6`=`1–2BR` ZIP benchmark; `0`=unknown)
+- `row[21]`: `subway_mask` (`number`, 24-bit `u32` bitmask `models::subway`: bit `i = 1 << i` into `["1","2","3","4","5","6","7","A","B","C","D","E","F","G","J","L","M","N","Q","R","S","W","Z","SIR"]`; `0` if unmapped)
 
 ### 4.3 `web/data/details/<2-hex-prefix>.json` (`00.json`..`ff.json` — `models::DetailShardMap`)
 256 bucket files keyed by 10-digit parent `bbl` so clicking any building loads its entire parent BBL, all sibling sub-buildings on the lot, reported apartment/unit breakdown, and recent violations/complaints in one tiny (~15–40 KB Brotli) cacheable request.
@@ -255,6 +264,12 @@ function detailBucketHex(bbl) {
     "year_built": 1928,
     "owner": "235 E 92 LLC",
     "lot_units_res": 48,
+    "closest_subway": {
+      "station": "96 St",
+      "lines": ["4", "5", "6", "Q"],
+      "dist_mi": 0.24,
+      "walk_min": 5
+    },
     "buildings": [
       {
         "id": "1015380021-01",

@@ -114,14 +114,19 @@ lot_geo = cur.execute(
 lot_nbhd = cur.execute(
     "SELECT COUNT(*) FROM bbl_lots WHERE neighborhood IS NOT NULL AND trim(neighborhood) != ''"
 ).fetchone()[0]
+lot_subway = cur.execute(
+    "SELECT COUNT(*) FROM bbl_lots WHERE subway_mask > 0 AND subway_mask < 16777216 AND subway_station IS NOT NULL AND trim(subway_station) != ''"
+).fetchone()[0]
 assert lot_geo / lot_total >= 0.95, f"Low lot lat/lon coverage: {lot_geo}/{lot_total} ({lot_geo/lot_total:.1%})"
 assert lot_nbhd / lot_total >= 0.95, f"Low lot neighborhood coverage: {lot_nbhd}/{lot_total} ({lot_nbhd/lot_total:.1%})"
+assert lot_subway / lot_geo >= 0.99, f"Low lot subway coverage among geo-coded lots: {lot_subway}/{lot_geo} ({lot_subway/lot_geo:.1%})"
 
 print(
     f"[checks] SQLite OK: {bldg_count} scored buildings, "
     f"{len(active_listings)} active open listings across {len(active_listing_bldgs)} buildings, "
     f"{zip_bench_cnt} ZIP rent benchmarks, geo={lot_geo}/{lot_total} ({lot_geo/lot_total:.1%}), "
     f"nbhd={lot_nbhd}/{lot_total} ({lot_nbhd/lot_total:.1%}), "
+    f"subway={lot_subway}/{lot_geo} ({lot_subway/lot_geo:.1%}), "
     f"grades={dict(sorted(grade_counts.items()))}"
 )
 PY
@@ -161,7 +166,7 @@ assert set(meta["boroughs"].keys()) == set(boros), f"Unexpected boroughs: {meta[
 expected_cols = [
     "id", "bbl", "addr", "addr2", "zip", "units", "score",
     "grade", "flags", "open_c", "heat", "pests", "bedbugs", "lot_bldgs",
-    "rent_min", "rent_max", "rent_source", "nbhd_idx", "lat_e4", "lon_e4", "beds_mask"
+    "rent_min", "rent_max", "rent_source", "nbhd_idx", "lat_e4", "lon_e4", "beds_mask", "subway_mask"
 ]
 
 total_rows = 0
@@ -172,6 +177,7 @@ meta_bldg_listings_sum = 0
 rent_covered = 0
 geo_covered = 0
 nbhd_covered = 0
+subway_covered = 0
 
 for code in boros:
     bmeta = meta["boroughs"][code]
@@ -191,11 +197,11 @@ for code in boros:
     assert len(rows) == bmeta["buildings"], f"Row count mismatch for {code}: {len(rows)} vs {bmeta['buildings']}"
     total_rows += len(rows)
     for r in rows:
-        assert isinstance(r, list) and len(r) == 21, f"Bad row len in {code}.json: {len(r)}"
+        assert isinstance(r, list) and len(r) == 22, f"Bad row len in {code}.json: {len(r)}"
         (
             bldg_id, bbl, addr, addr2, z, units, score, grade, flg,
             open_c, heat, pests, bedbugs, lot_bldgs,
-            rent_min, rent_max, rent_src, nbhd_idx, lat_e4, lon_e4, beds_mask
+            rent_min, rent_max, rent_src, nbhd_idx, lat_e4, lon_e4, beds_mask, subway_mask
         ) = r
         assert bldg_id and len(bbl) == 10 and bbl.isdigit()
         assert isinstance(addr, str) and addr.strip() != "", f"Empty addr for {bldg_id}"
@@ -204,6 +210,7 @@ for code in boros:
         assert lot_bldgs >= 1
         assert rent_src in (0, 1, 2, 3), f"Bad rent_source {rent_src} for {bldg_id}"
         assert isinstance(beds_mask, int) and 0 <= beds_mask <= 15, f"Bad beds_mask {beds_mask} for {bldg_id}"
+        assert isinstance(subway_mask, int) and 0 <= subway_mask < (1 << 24), f"Bad subway_mask {subway_mask} for {bldg_id}"
         if rent_src == 3:
             assert beds_mask == 6, f"Expected ZIP benchmark beds_mask=6 on {bldg_id}, got {beds_mask}"
         if rent_src != 0:
@@ -219,6 +226,8 @@ for code in boros:
                 f"Out-of-bounds NYC coords ({lat_e4}, {lon_e4}) for {bldg_id}"
             )
             geo_covered += 1
+        if subway_mask > 0:
+            subway_covered += 1
         if (flg & 1024) != 0:
             shard_flagged_bldgs.add(bldg_id)
         all_bbls_in_shards.add(bbl)
@@ -229,6 +238,7 @@ assert meta_bldg_listings_sum == meta["totals"].get("buildings_with_listings", 0
 assert rent_covered / total_rows >= 0.95, f"Low shard rent coverage: {rent_covered}/{total_rows}"
 assert geo_covered / total_rows >= 0.95, f"Low shard geo coverage: {geo_covered}/{total_rows}"
 assert nbhd_covered / total_rows >= 0.95, f"Low shard neighborhood coverage: {nbhd_covered}/{total_rows}"
+assert subway_covered / geo_covered >= 0.99, f"Low shard subway coverage: {subway_covered}/{geo_covered}"
 
 details_dir = os.path.join(data_dir, "details")
 assert os.path.isdir(details_dir), f"Missing {details_dir}"
@@ -248,6 +258,10 @@ for i in range(256):
         assert len(lot["buildings"]) >= 1
         if "lat" in lot or "lon" in lot:
             assert 40.4 <= lot["lat"] <= 41.0 and -74.3 <= lot["lon"] <= -73.6, f"Bad lot lat/lon on {bbl}"
+        cs = lot.get("closest_subway")
+        if cs is not None:
+            assert cs.get("station") and isinstance(cs.get("lines"), list) and len(cs["lines"]) >= 1, f"Bad closest_subway on {bbl}: {cs}"
+            assert 0.0 <= cs["dist_mi"] <= 15.0 and cs["walk_min"] >= 1, f"Bad subway dist/walk on {bbl}: {cs}"
         detail_bbls.add(bbl)
         for b in lot["buildings"]:
             detail_bldgs += 1
@@ -294,7 +308,8 @@ assert len(detail_listing_bldgs) == meta["totals"].get("buildings_with_listings"
 print(
     f"[checks] Shards OK: {total_rows} buildings, {len(detail_bbls)} lots, "
     f"{detail_listing_items} open listings on {len(detail_listing_bldgs)} buildings, "
-    f"rent={rent_covered/total_rows:.1%}, geo={geo_covered/total_rows:.1%}, nbhd={nbhd_covered/total_rows:.1%}"
+    f"rent={rent_covered/total_rows:.1%}, geo={geo_covered/total_rows:.1%}, "
+    f"nbhd={nbhd_covered/total_rows:.1%}, subway={subway_covered/geo_covered:.1%}"
 )
 PY
 

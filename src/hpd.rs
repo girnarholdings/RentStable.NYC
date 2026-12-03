@@ -5,12 +5,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
+use rayon::prelude::*;
 use rusqlite::{Connection, params};
+use serde::Deserialize;
 use tokio::sync::Semaphore;
 
 use crate::db;
 use crate::models::{
     HpdBedbug, HpdComplaint, HpdViolation, ScrapeRun, UnitRecord, flags, parse_or_compose_bbl,
+    subway,
 };
 
 const HPD_BUILDINGS_URL: &str = "https://data.cityofnewyork.us/resource/kj4p-ruqc.csv";
@@ -18,6 +21,7 @@ const PLUTO_URL: &str = "https://data.cityofnewyork.us/resource/64uk-42ks.csv";
 const HPD_VIOLATIONS_URL: &str = "https://data.cityofnewyork.us/resource/wvxf-dwi5.csv";
 const HPD_COMPLAINTS_URL: &str = "https://data.cityofnewyork.us/resource/ygpa-z7cr.csv";
 const HPD_BEDBUGS_URL: &str = "https://data.cityofnewyork.us/resource/wz6d-d3jb.csv";
+const MTA_SUBWAY_STATIONS_URL: &str = "https://data.ny.gov/resource/39hk-dx4f.json?$limit=1000";
 
 const BBL_BATCH_SIZE: usize = 180;
 const MAX_CONCURRENT_REQUESTS: usize = 12;
@@ -1795,6 +1799,172 @@ fn update_max_date(slot: &mut Option<String>, candidate: Option<&str>) {
     }
 }
 
+/// Syncs official NY State Open Data MTA Subway Stations (`data.ny.gov/resource/39hk-dx4f.json`)
+/// against `bbl_lots` coordinates and writes `subway_mask`, `subway_station`, and `subway_dist_mi`.
+pub fn sync_subway(db_path: &Path) -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("failed to build tokio runtime")?;
+    rt.block_on(sync_subway_async(db_path))
+}
+
+#[derive(Debug, Deserialize)]
+struct MtaStationRaw {
+    stop_name: Option<String>,
+    daytime_routes: Option<String>,
+    gtfs_latitude: Option<String>,
+    gtfs_longitude: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MtaStation {
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub routes_mask: u32,
+}
+
+/// Great-circle Haversine distance in statute miles.
+pub(crate) fn haversine_miles(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    const EARTH_RADIUS_MI: f64 = 3958.7613;
+    let dlat = (lat2 - lat1).to_radians();
+    let dlon = (lon2 - lon1).to_radians();
+    let a = (dlat / 2.0).sin().powi(2)
+        + lat1.to_radians().cos() * lat2.to_radians().cos() * (dlon / 2.0).sin().powi(2);
+    let c = 2.0 * a.sqrt().atan2((1.0 - a).max(0.0).sqrt());
+    EARTH_RADIUS_MI * c
+}
+
+/// Matches a `(lat, lon)` coordinate to the closest MTA station and computes the 24-bit
+/// `subway_mask` as the union of all stations within `0.5` miles (~10 min walk), always
+/// including the closest station's lines even when `dist_mi > 0.5`.
+pub(crate) fn match_lot_to_subway(
+    lat: f64,
+    lon: f64,
+    stations: &[MtaStation],
+) -> Option<(u32, String, f64)> {
+    const NEARBY_RADIUS_MI: f64 = 0.5;
+    let mut best_dist = f64::INFINITY;
+    let mut best_name = "";
+    let mut best_mask = 0u32;
+    let mut nearby_mask = 0u32;
+
+    for st in stations {
+        let d = haversine_miles(lat, lon, st.lat, st.lon);
+        if d <= NEARBY_RADIUS_MI {
+            nearby_mask |= st.routes_mask;
+        }
+        if d < best_dist {
+            best_dist = d;
+            best_name = &st.name;
+            best_mask = st.routes_mask;
+        }
+    }
+
+    if !best_dist.is_finite() || best_name.is_empty() {
+        return None;
+    }
+    let final_mask = nearby_mask | best_mask;
+    Some((final_mask, best_name.to_string(), best_dist))
+}
+
+pub async fn sync_subway_async(db_path: &Path) -> Result<()> {
+    let t0 = Instant::now();
+    let mut conn = db::open_db(db_path)?;
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(15))
+        .user_agent("RentStableNYC/1.0 (+https://github.com/girnarholdings/RentStable.NYC)")
+        .build()
+        .context("failed to build HTTP client for MTA subway sync")?;
+
+    let raw_stations: Vec<MtaStationRaw> = client
+        .get(MTA_SUBWAY_STATIONS_URL)
+        .send()
+        .await
+        .context("failed to fetch MTA subway stations from data.ny.gov")?
+        .error_for_status()
+        .context("MTA subway stations endpoint returned HTTP error")?
+        .json()
+        .await
+        .context("failed to parse MTA subway stations JSON")?;
+
+    let stations: Vec<MtaStation> = raw_stations
+        .into_iter()
+        .filter_map(|r| {
+            let name = r.stop_name?.trim().to_string();
+            if name.is_empty() {
+                return None;
+            }
+            let lat: f64 = r.gtfs_latitude?.trim().parse().ok()?;
+            let lon: f64 = r.gtfs_longitude?.trim().parse().ok()?;
+            if !(40.45..=40.95).contains(&lat) || !(-74.30..=-73.65).contains(&lon) {
+                return None;
+            }
+            let routes_mask = subway::routes_str_to_mask(r.daytime_routes.as_deref().unwrap_or(""));
+            if routes_mask == 0 {
+                return None;
+            }
+            Some(MtaStation {
+                name,
+                lat,
+                lon,
+                routes_mask,
+            })
+        })
+        .collect();
+
+    if stations.is_empty() {
+        bail!("no valid MTA subway stations parsed from {MTA_SUBWAY_STATIONS_URL}");
+    }
+
+    let mut lots: Vec<(String, f64, f64)> = Vec::with_capacity(50_000);
+    {
+        let mut stmt = conn.prepare(
+            "SELECT bbl, lat, lon FROM bbl_lots WHERE lat IS NOT NULL AND lon IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, f64>(1)?,
+                r.get::<_, f64>(2)?,
+            ))
+        })?;
+        for r in rows {
+            lots.push(r?);
+        }
+    }
+
+    let updates: Vec<(String, u32, String, f64)> = lots
+        .par_iter()
+        .filter_map(|(bbl, lat, lon)| {
+            let (mask, station, dist_mi) = match_lot_to_subway(*lat, *lon, &stations)?;
+            Some((bbl.clone(), mask, station, dist_mi))
+        })
+        .collect();
+
+    let matched_count = updates.len();
+    db::update_lot_subway_batch(&mut conn, &updates)?;
+    record_stage(
+        &conn,
+        "mta_subway_stations",
+        MTA_SUBWAY_STATIONS_URL,
+        matched_count as u64,
+        &format!("stations={}, matched_lots={matched_count}", stations.len()),
+    )?;
+
+    println!(
+        "Subway sync complete: {} MTA stations -> matched {}/{} geo-coded lots in {:.2}s",
+        stations.len(),
+        matched_count,
+        lots.len(),
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1860,5 +2030,67 @@ mod tests {
         assert_eq!(rows[0].period_start, "2024-11-01");
         assert_eq!(rows[0].period_end.as_deref(), Some("2025-10-31"));
         assert_eq!(rows[0].bldg_id.as_deref(), Some("1015380021-01"));
+    }
+
+    #[test]
+    fn test_haversine_and_subway_station_matching() {
+        // Union Square (40.7357, -73.9906) to Broadway/31st St Astoria (40.7618, -73.9255) ~3.85 mi
+        let d = haversine_miles(40.7357, -73.9906, 40.7618, -73.9255);
+        assert!(d > 3.5 && d < 4.2, "unexpected distance: {d}");
+        assert!(haversine_miles(40.7357, -73.9906, 40.7357, -73.9906) < 1e-6);
+
+        let stations = vec![
+            MtaStation {
+                name: "14 St-Union Sq".into(),
+                lat: 40.735736,
+                lon: -73.990568,
+                routes_mask: subway::routes_str_to_mask("4 5 6 L N Q R W"),
+            },
+            MtaStation {
+                name: "3 Av".into(),
+                lat: 40.732849,
+                lon: -73.986122,
+                routes_mask: subway::routes_str_to_mask("L"),
+            },
+            MtaStation {
+                name: "Broadway".into(),
+                lat: 40.76182,
+                lon: -73.925508,
+                routes_mask: subway::routes_str_to_mask("N W"),
+            },
+            MtaStation {
+                name: "30 Av".into(),
+                lat: 40.766779,
+                lon: -73.921479,
+                routes_mask: subway::routes_str_to_mask("N W"),
+            },
+        ];
+
+        // Near Union Square -> matches 14 St-Union Sq with 4,5,6,L,N,Q,R,W
+        let (mask_usq, st_usq, dist_usq) =
+            match_lot_to_subway(40.7350, -73.9900, &stations).expect("union sq match");
+        assert_eq!(st_usq, "14 St-Union Sq");
+        assert!(dist_usq < 0.1);
+        let lines_usq = subway::mask_to_lines(mask_usq);
+        for expected in ["4", "5", "6", "L", "N", "Q", "R", "W"] {
+            assert!(
+                lines_usq.iter().any(|l| l == expected),
+                "missing {expected} in {lines_usq:?}"
+            );
+        }
+
+        // Astoria 31-50 33rd St (40.76243, -73.92316) -> Broadway (N/W)
+        let (mask_ast, st_ast, dist_ast) =
+            match_lot_to_subway(40.76243, -73.92316, &stations).expect("astoria match");
+        assert_eq!(st_ast, "Broadway");
+        assert!(dist_ast < 0.2);
+        assert_eq!(subway::mask_to_lines(mask_ast), vec!["N", "W"]);
+
+        // Outer-borough fallback (>0.5 mi away still gets closest station's lines)
+        let (mask_far, st_far, dist_far) =
+            match_lot_to_subway(40.7850, -73.9100, &stations).expect("far fallback match");
+        assert_eq!(st_far, "30 Av");
+        assert!(dist_far > 0.5);
+        assert_eq!(subway::mask_to_lines(mask_far), vec!["N", "W"]);
     }
 }

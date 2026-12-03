@@ -158,6 +158,58 @@ pub mod beds_mask {
     pub const ZIP_DEFAULT_1_2BR: u8 = BR1 | BR2; // 6
 }
 
+/// Canonical 24-bit `u32` bitmask for all NYC MTA Subway & Staten Island Railway lines (`BoroughRow.21`).
+pub mod subway {
+    pub const SUBWAY_LINES: [&str; 24] = [
+        "1", "2", "3", "4", "5", "6", "7", "A", "B", "C", "D", "E", "F", "G", "J", "L", "M", "N",
+        "Q", "R", "S", "W", "Z", "SIR",
+    ];
+
+    /// Maps a raw MTA GTFS / NY Open Data route token to its canonical 24-bit line bit (`1u32 << i`).
+    /// Normalizes shuttle aliases (`"GS"`, `"FS"`, `"H"`, `"SR"` -> `"S"`), Staten Island Railway
+    /// (`"SI"`, `"SIR"` -> `"SIR"`), and express diamond variants (`"5X"` -> `"5"`, `"6X"` -> `"6"`, `"7X"` -> `"7"`, `"FX"` -> `"F"`).
+    pub fn line_to_bit(s: &str) -> u32 {
+        let tok = s.trim().to_ascii_uppercase();
+        let canon = match tok.as_str() {
+            "GS" | "FS" | "H" | "SR" | "S" => "S",
+            "SI" | "SIR" | "STATEN ISLAND RAILWAY" => "SIR",
+            "5X" => "5",
+            "6X" => "6",
+            "7X" => "7",
+            "FX" => "F",
+            other => other,
+        };
+        for (i, &line) in SUBWAY_LINES.iter().enumerate() {
+            if line == canon {
+                return 1u32 << i;
+            }
+        }
+        0
+    }
+
+    /// Encodes a whitespace/comma/slash-delimited route string (e.g. `"N Q R W 4 5 6 L"`) into a 24-bit `u32` mask.
+    pub fn routes_str_to_mask(routes: &str) -> u32 {
+        let mut mask = 0u32;
+        for tok in routes.split(|c: char| c.is_whitespace() || c == ',' || c == '/' || c == '-') {
+            if !tok.is_empty() {
+                mask |= line_to_bit(tok);
+            }
+        }
+        mask
+    }
+
+    /// Decodes a 24-bit `subway_mask` into canonical `SUBWAY_LINES` order (`Vec<String>`).
+    pub fn mask_to_lines(mask: u32) -> Vec<String> {
+        let mut out = Vec::new();
+        for (i, &line) in SUBWAY_LINES.iter().enumerate() {
+            if (mask & (1u32 << i)) != 0 {
+                out.push(line.to_string());
+            }
+        }
+        out
+    }
+}
+
 /// Computes `beds_mask` (`1=Studio, 2=1BR, 4=2BR, 8=3BR+`) from an iterator of `f32` bedroom counts.
 pub fn beds_mask_from_iter<I>(beds: I) -> u8
 where
@@ -601,8 +653,8 @@ pub struct MetaFile {
     pub boroughs: BTreeMap<String, BoroughSummary>,
 }
 
-/// Positional 21-element tuple struct serialized by `serde_json` as a compact JSON array:
-/// `[id, bbl, addr, addr2, zip, units, score, grade, flags, open_c, heat, pests, bedbugs, lot_bldgs, rent_min, rent_max, rent_source, nbhd_idx, lat_e4, lon_e4, beds_mask]`.
+/// Positional 22-element tuple struct serialized by `serde_json` as a compact JSON array:
+/// `[id, bbl, addr, addr2, zip, units, score, grade, flags, open_c, heat, pests, bedbugs, lot_bldgs, rent_min, rent_max, rent_source, nbhd_idx, lat_e4, lon_e4, beds_mask, subway_mask]`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BoroughRow(
     pub String, // 0: id ("1015380021-01")
@@ -626,9 +678,10 @@ pub struct BoroughRow(
     pub i32,    // 18: lat_e4 ((lat * 10_000.0).round() as i32, 0 if missing)
     pub i32,    // 19: lon_e4 ((lon * 10_000.0).round() as i32, 0 if missing)
     pub u8,     // 20: beds_mask (1=Studio, 2=1BR, 4=2BR, 8=3BR+; 0=unknown)
+    pub u32,    // 21: subway_mask (24-bit MTA subway line bitmask, models::subway::*)
 );
 
-pub const BOROUGH_SHARD_COLUMNS: [&str; 21] = [
+pub const BOROUGH_SHARD_COLUMNS: [&str; 22] = [
     "id",
     "bbl",
     "addr",
@@ -650,6 +703,7 @@ pub const BOROUGH_SHARD_COLUMNS: [&str; 21] = [
     "lat_e4",
     "lon_e4",
     "beds_mask",
+    "subway_mask",
 ];
 
 /// `web/data/<boro>.json` (`mn.json`, `bx.json`, `bk.json`, `qn.json`, `si.json`).
@@ -833,6 +887,15 @@ pub struct BuildingDetail {
     pub bedbug_filings: Vec<BedbugSummary>,
 }
 
+/// Closest MTA subway station & walking distance summary (`LotDetail.closest_subway`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubwaySummary {
+    pub station: String,
+    pub lines: Vec<String>,
+    pub dist_mi: f32,
+    pub walk_min: u16,
+}
+
 /// Entry inside `web/data/details/<2-hex-prefix>.json` (root is `BTreeMap<String, LotDetail>` keyed by 10-digit `bbl`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LotDetail {
@@ -855,6 +918,8 @@ pub struct LotDetail {
     pub owner: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lot_units_res: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closest_subway: Option<SubwaySummary>,
     pub buildings: Vec<BuildingDetail>,
 }
 
@@ -934,9 +999,26 @@ mod tests {
             407821,
             -739514,
             beds_mask::ZIP_DEFAULT_1_2BR,
+            subway::routes_str_to_mask("4 5 6 Q"),
         );
         let json = serde_json::to_string(&row).unwrap();
         assert!(json.starts_with("[\"1015380021-01\",\"1015380021\","));
+        assert_eq!(BOROUGH_SHARD_COLUMNS.len(), 22);
+        assert_eq!(BOROUGH_SHARD_COLUMNS[21], "subway_mask");
+
+        let usq_mask = subway::routes_str_to_mask("4 5 6 L N Q R W");
+        assert_eq!(
+            subway::mask_to_lines(usq_mask),
+            vec!["4", "5", "6", "L", "N", "Q", "R", "W"]
+        );
+        assert_eq!(subway::line_to_bit("GS"), subway::line_to_bit("S"));
+        assert_eq!(subway::line_to_bit("FS"), subway::line_to_bit("S"));
+        assert_eq!(subway::line_to_bit("H"), subway::line_to_bit("S"));
+        assert_eq!(subway::line_to_bit("SR"), subway::line_to_bit("S"));
+        assert_eq!(subway::line_to_bit("SI"), subway::line_to_bit("SIR"));
+        assert_eq!(subway::line_to_bit("SIR"), 1u32 << 23);
+        assert_eq!(subway::line_to_bit("1"), 1u32 << 0);
+        assert_eq!(subway::line_to_bit("UNKNOWN"), 0);
 
         assert_eq!(beds_mask_from_iter([0.0, 1.0, 2.0, 3.0]), 1 | 2 | 4 | 8);
         assert_eq!(beds_mask_from_iter([0.5, 2.5]), 1 | 4);

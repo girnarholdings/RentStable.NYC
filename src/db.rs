@@ -68,15 +68,21 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
             lat                 REAL,
             lon                 REAL,
             neighborhood        TEXT,
+            subway_mask         INTEGER NOT NULL DEFAULT 0,
+            subway_station      TEXT,
+            subway_dist_mi      REAL,
             updated_at          TEXT NOT NULL
         );",
     )
     .context("failed to create bbl_lots table")?;
 
-    // Safe online migration for existing databases created prior to v0.3
+    // Safe online migration for existing databases created prior to v0.3 / v1.0
     ensure_column(conn, "bbl_lots", "lat", "REAL")?;
     ensure_column(conn, "bbl_lots", "lon", "REAL")?;
     ensure_column(conn, "bbl_lots", "neighborhood", "TEXT")?;
+    ensure_column(conn, "bbl_lots", "subway_mask", "INTEGER DEFAULT 0")?;
+    ensure_column(conn, "bbl_lots", "subway_station", "TEXT")?;
+    ensure_column(conn, "bbl_lots", "subway_dist_mi", "REAL")?;
 
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS buildings (
@@ -907,6 +913,29 @@ pub fn update_lot_geo_batch(
     Ok(())
 }
 
+/// Fast single-transaction batch updater for `bbl_lots` closest MTA subway & 0.5-mile line bitmask
+/// (`(bbl, subway_mask, subway_station, subway_dist_mi)`).
+pub fn update_lot_subway_batch(
+    conn: &mut Connection,
+    rows: &[(String, u32, String, f64)],
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "UPDATE bbl_lots
+             SET subway_mask    = ?2,
+                 subway_station = ?3,
+                 subway_dist_mi = ?4
+             WHERE bbl = ?1",
+        )?;
+        for (bbl, mask, station, dist_mi) in rows {
+            stmt.execute(params![bbl, i64::from(*mask), station, dist_mi])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 fn map_open_listing_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OpenListing> {
     Ok(OpenListing {
         listing_id: r.get(0)?,
@@ -1035,6 +1064,25 @@ mod tests {
         )?;
         let zb = load_zip_rent_benchmarks(&conn)?;
         assert_eq!(zb["10301"].rent_1br, Some(1890));
+
+        // Verify update_lot_subway_batch roundtrip
+        update_lot_subway_batch(
+            &mut conn,
+            &[(
+                "5005950015".to_string(),
+                1u32 << 23,
+                "Tompkinsville".to_string(),
+                0.42,
+            )],
+        )?;
+        let (smask, sstation, sdist): (i64, Option<String>, Option<f64>) = conn.query_row(
+            "SELECT subway_mask, subway_station, subway_dist_mi FROM bbl_lots WHERE bbl = '5005950015'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(smask as u32, 1u32 << 23);
+        assert_eq!(sstation.as_deref(), Some("Tompkinsville"));
+        assert!((sdist.unwrap() - 0.42).abs() < 1e-6);
         Ok(())
     }
 }
