@@ -248,6 +248,23 @@
             <button type="button" class="toggle-btn" data-filter="multi_bldg" aria-pressed="false">Multi-Lot</button>
           </div>
 
+          <span class="filter-divider" aria-hidden="true"></span>
+
+          <!-- Est. Rent Dual-Range Slider -->
+          <div class="rent-range-control" role="group" aria-label="Filter by estimated monthly rent">
+            <span class="rent-range-title">Rent</span>
+            <div class="dual-slider">
+              <div class="dual-slider-track" aria-hidden="true">
+                <div id="rent-slider-fill" class="dual-slider-fill"></div>
+              </div>
+              <label for="rent-min-range" class="sr-only">Minimum monthly rent</label>
+              <input type="range" id="rent-min-range" class="dual-range-input" min="1000" max="8000" step="100" value="1000">
+              <label for="rent-max-range" class="sr-only">Maximum monthly rent</label>
+              <input type="range" id="rent-max-range" class="dual-range-input" min="1000" max="8000" step="100" value="8000">
+            </div>
+            <span id="rent-range-readout" class="rent-range-readout tabular">Any Rent</span>
+          </div>
+
           <button type="button" id="clear-filters-btn" class="clear-filters-btn" hidden>Reset</button>
         </div>
       </div>
@@ -313,14 +330,61 @@
         </div>
       </section>
 
-      <!-- Virtualized Editorial Ledger Table -->
+      <!-- Virtualized Editorial Ledger & Interactive Map -->
       <section class="results-section" aria-labelledby="results-heading">
         <div class="results-toolbar">
-          <h2 id="results-heading" class="results-heading">Buildings</h2>
+          <div class="results-toolbar-left">
+            <h2 id="results-heading" class="results-heading">Buildings</h2>
+            <div class="view-toggle" id="view-toggle" role="group" aria-label="Results view mode">
+              <button type="button" class="view-toggle-btn" data-view="list" aria-pressed="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                <span>List</span>
+              </button>
+              <button type="button" class="view-toggle-btn" data-view="map" aria-pressed="false">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+                <span>Map</span>
+              </button>
+            </div>
+          </div>
           <p id="results-meta" class="results-meta tabular" aria-live="polite">Loading…</p>
         </div>
 
-        <div class="table-frame">
+        <!-- Map View Container -->
+        <div id="map-view-wrap" class="map-view-wrap" hidden>
+          <div id="map-stage" class="map-stage" role="region" aria-label="Interactive NYC rent-stabilized apartment map">
+            <div id="map-tile-layer" class="map-tile-layer" aria-hidden="true"></div>
+            <canvas id="map-dot-canvas" class="map-dot-canvas" aria-hidden="true"></canvas>
+            <div id="map-overlay-layer" class="map-overlay-layer" aria-hidden="true"></div>
+            <div id="map-card-layer" class="map-card-layer"></div>
+
+            <div class="map-legend" aria-live="polite">
+              <span class="map-legend-item"><i class="ml-dot ml-dot-active" aria-hidden="true"></i>Active Listing</span>
+              <span class="map-legend-item"><i class="ml-dot ml-dot-est" aria-hidden="true"></i>Est. Rent</span>
+              <span class="map-legend-sep" aria-hidden="true">·</span>
+              <span id="map-legend-stats" class="map-legend-stats tabular">–</span>
+              <span class="map-legend-sep" aria-hidden="true">·</span>
+              <span id="map-legend-hint" class="map-legend-hint">Zoom in for beds &amp; grade</span>
+            </div>
+
+            <div id="map-tooltip" class="map-tooltip" role="status" hidden></div>
+
+            <div class="map-controls" role="group" aria-label="Map zoom and fit controls">
+              <button type="button" id="map-zoom-in" class="map-ctrl-btn" aria-label="Zoom in">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <button type="button" id="map-zoom-out" class="map-ctrl-btn" aria-label="Zoom out">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+              </button>
+              <button type="button" id="map-fit-btn" class="map-ctrl-btn" aria-label="Reset map view to fit buildings">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+              </button>
+            </div>
+
+            <div class="map-attribution">Tiles © Esri · NYC Open Data</div>
+          </div>
+        </div>
+
+        <div id="list-view-wrap" class="table-frame">
           <div class="table-header-row" role="row" aria-hidden="true">
             <div class="col-grade">Grade</div>
             <div class="col-address">Building</div>
@@ -512,6 +576,7 @@
     </div>
   </dialog>
 
+  <script src="./map.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>

@@ -13,8 +13,8 @@ use crate::models::{
     AggregateStats, ApartmentDetail, BOROUGH_SHARD_COLUMNS, BedbugSummary, Borough, BoroughRow,
     BoroughShard, BoroughSummary, BuildingDetail, ComplaintSummary, DetailShardMap, GradeCounts,
     IssueCounts, LeaderboardEntry, LotDetail, MetaFile, OpenListing, OpenListingDetail,
-    RentEstimate, ScoreBreakdown, ViolationSummary, ZipRentBenchmark, detail_bucket_hex, flags,
-    make_hpd_url, rent_source,
+    RentEstimate, ScoreBreakdown, ViolationSummary, ZipRentBenchmark, beds_mask,
+    beds_mask_from_iter, detail_bucket_hex, flags, make_hpd_url, rent_source,
 };
 use crate::scoring::{
     BldgLookup, col_str, compute_pk_ranges, is_status_open, open_readonly_wal, parse_bbl_u64,
@@ -426,7 +426,8 @@ fn export_db_impl(
 
     let mut listings_per_bldg: Vec<Vec<OpenListingDetail>> = vec![Vec::new(); n];
     let mut raw_listing_counts: Vec<usize> = vec![0; n];
-    let mut rent_ranges: Vec<(u32, u32, u8)> = vec![(0, 0, rent_source::NONE); n];
+    let mut rent_ranges: Vec<(u32, u32, u8, u8)> =
+        vec![(0, 0, rent_source::NONE, beds_mask::NONE); n];
     let mut rent_estimates: Vec<Option<RentEstimate>> = vec![None; n];
 
     for (idx, b) in bldgs.iter_mut().enumerate() {
@@ -456,7 +457,20 @@ fn export_db_impl(
             lot_zip,
             &zip_benchmarks,
         );
-        rent_ranges[idx] = (r_min, r_max, r_src);
+        let b_mask = match r_src {
+            rent_source::LIVE_LISTING => {
+                beds_mask_from_iter(active_list.unwrap_or(&[]).iter().filter_map(|l| l.bedrooms))
+            }
+            rent_source::LAST_SEEN_LISTING => beds_mask_from_iter(
+                inactive_list
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter_map(|l| l.bedrooms),
+            ),
+            rent_source::ZIP_BENCHMARK => beds_mask::ZIP_DEFAULT_1_2BR,
+            _ => beds_mask::NONE,
+        };
+        rent_ranges[idx] = (r_min, r_max, r_src, b_mask);
         rent_estimates[idx] = est;
     }
 
@@ -597,7 +611,7 @@ fn export_db_impl(
             .iter()
             .map(|&idx| {
                 let b = &bldgs[idx];
-                let (rent_min, rent_max, rent_src) = rent_ranges[idx];
+                let (rent_min, rent_max, rent_src, b_mask) = rent_ranges[idx];
                 let lot_opt = parse_bbl_u64(&b.bbl).and_then(|num| lots_by_bbl.get(&num));
                 let nbhd_idx = lot_opt
                     .and_then(|l| l.neighborhood.as_deref())
@@ -633,6 +647,7 @@ fn export_db_impl(
                     nbhd_idx,
                     lat_e4,
                     lon_e4,
+                    b_mask,
                 )
             })
             .collect();
@@ -1589,6 +1604,7 @@ mod tests {
         assert_eq!(mn.rows[0].17, 1);
         assert_eq!(mn.rows[0].18, 407822);
         assert_eq!(mn.rows[0].19, -739511);
+        assert_eq!(mn.rows[0].20, beds_mask::BR1);
 
         let bucket_hex = detail_bucket_hex("1015380021");
         assert_eq!(bucket_hex, "51");

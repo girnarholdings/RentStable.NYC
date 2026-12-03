@@ -161,7 +161,7 @@ assert set(meta["boroughs"].keys()) == set(boros), f"Unexpected boroughs: {meta[
 expected_cols = [
     "id", "bbl", "addr", "addr2", "zip", "units", "score",
     "grade", "flags", "open_c", "heat", "pests", "bedbugs", "lot_bldgs",
-    "rent_min", "rent_max", "rent_source", "nbhd_idx", "lat_e4", "lon_e4"
+    "rent_min", "rent_max", "rent_source", "nbhd_idx", "lat_e4", "lon_e4", "beds_mask"
 ]
 
 total_rows = 0
@@ -191,11 +191,11 @@ for code in boros:
     assert len(rows) == bmeta["buildings"], f"Row count mismatch for {code}: {len(rows)} vs {bmeta['buildings']}"
     total_rows += len(rows)
     for r in rows:
-        assert isinstance(r, list) and len(r) == 20, f"Bad row len in {code}.json: {len(r)}"
+        assert isinstance(r, list) and len(r) == 21, f"Bad row len in {code}.json: {len(r)}"
         (
             bldg_id, bbl, addr, addr2, z, units, score, grade, flg,
             open_c, heat, pests, bedbugs, lot_bldgs,
-            rent_min, rent_max, rent_src, nbhd_idx, lat_e4, lon_e4
+            rent_min, rent_max, rent_src, nbhd_idx, lat_e4, lon_e4, beds_mask
         ) = r
         assert bldg_id and len(bbl) == 10 and bbl.isdigit()
         assert isinstance(addr, str) and addr.strip() != "", f"Empty addr for {bldg_id}"
@@ -203,6 +203,9 @@ for code in boros:
         assert grade in ("A", "B", "C", "D", "F")
         assert lot_bldgs >= 1
         assert rent_src in (0, 1, 2, 3), f"Bad rent_source {rent_src} for {bldg_id}"
+        assert isinstance(beds_mask, int) and 0 <= beds_mask <= 15, f"Bad beds_mask {beds_mask} for {bldg_id}"
+        if rent_src == 3:
+            assert beds_mask == 6, f"Expected ZIP benchmark beds_mask=6 on {bldg_id}, got {beds_mask}"
         if rent_src != 0:
             assert 0 < rent_min <= rent_max <= 50000, f"Bad rent range {rent_min}..{rent_max} for {bldg_id}"
             rent_covered += 1

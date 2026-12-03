@@ -1,6 +1,6 @@
 # RentStable.NYC
 
-**The NYC Rent-Stabilized Building Livability Index — 51,578 buildings across all 5 boroughs graded `A`–`F` (`0`–`100`) on real livability, with `0–10` pillar health scores, 100% rent range estimates, neighborhood grouping, famous NYC landmark walking filters, and live apartment availability.**
+**The NYC Rent-Stabilized Building Livability Index — 51,578 buildings across all 5 boroughs graded `A`–`F` (`0`–`100`) on real livability, with `0–10` pillar health scores, 100% rent range estimates & dual-range rent filter, 60fps interactive apartment map, neighborhood grouping, famous NYC landmark walking filters, and live apartment availability.**
 
 [![Cloudflare Pages](https://img.shields.io/badge/Live%20Edge-nyc--rs--index.pages.dev-0f766e?style=flat-square&logo=cloudflare)](https://nyc-rs-index.pages.dev)
 [![GitHub Pages](https://img.shields.io/badge/Mirror-girnarholdings.github.io%2FRentStable.NYC-1e293b?style=flat-square&logo=github)](https://girnarholdings.github.io/RentStable.NYC/)
@@ -33,9 +33,16 @@ RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-St
 
 ---
 
-## Key Capabilities (v0.3)
+## Key Capabilities (v0.4)
 
-### 1. Live Open Listings Matcher & 100% Rent Estimates (`sync-listings`)
+### 1. Interactive 60fps Apartment Map & Est. Rent Range Filter (`web/map.js`)
+- **Zero-Dependency 60fps Slippy Map (`List | Map` toggle, `?view=map`)**: Smooth drag-pan, cursor-anchored wheel zoom, touch pinch-to-zoom, landmark pin + walking-radius overlay, and automatic viewport fit over **Esri World Street Map** (`server.arcgisonline.com`, zero API key, strict CSP).
+- **Anti-Crowding Price + Beds Cards (`row[20] = beds_mask`, 0 overlaps)**:
+  - **Green cards** (`#15803d`, prioritized first) highlight buildings with **active open listings**; **grey/slate cards** show estimated rent for surrounding rent-stabilized buildings alongside a `<canvas>` density layer (`<1.2 ms`).
+  - **Progressive Zoom Detail** with strict 2D bounding-box collision culling: compact rent (`$3.7k`) at `z < 14`, rent + bedroom mix (`$5.3k · Stu–1BR` / `$4.7k · 1–2BR`) at `z = 14–15`, and exact rent + beds + livability grade (`$4,731 · 1–2BR · A`) + address tooltip at `z >= 16`. Clicking any card opens the Building Inspector Drawer.
+- **Dual-Range Est. Rent Slider (`0.7 ms` filter)**: `$1,000`–`$8,000+` (`$100` steps) filtering overlap against `rent_min`/`rent_max` instantaneously across both List and Map views.
+
+### 2. Live Open Listings Matcher & 100% Rent Estimates (`sync-listings`)
 - **Inverted-Join `O(1)` Rust Matcher (`200 ms` build, `96.7%` direct match)**: Indexes `79,241` canonicalized address keys across `48,021` tax lots — handling `"X TO Y"` ranges, Queens hyphenated + compact house numbers, corner `secondary_address` lots, street ordinals, and NYC avenue aliases, with **NYC Planning GeoSearch v2** fallback cached permanently in SQLite `geocode_cache`.
 - **5 Sanctioned Tier 1 Connectors (`908 ms` concurrent fetch)**: Official NYC Open Data Housing Connect lotteries (`vy5i-a666` ⋈ `nibs-na6y`) plus direct public availability feeds from Beam Living (`stuytown`), Stonehenge NYC (`stonehenge`), Rockrose (`rockrose`), and Brodsky Organization (`brodsky`) — matching **269 active open listings across 103 rent-stabilized buildings** (`224` Manhattan / `95` bldgs, `45` Queens / `8` bldgs).
   - *Strict anti-bot policy*: StreetEasy (`streeteasy.com/for-rent/nyc`, `api-v6.streeteasy.com`, and `streeteasy.com/blog/data-dashboard/`) returns HTTP `403` PerimeterX (`X-Px-Blocked: 1`) to unauthenticated requests and is intentionally never scraped or bypassed (see [`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)).
@@ -44,7 +51,7 @@ RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-St
   2. **`LAST`** — preserved historical rent from the most recently deactivated listing in that building;
   3. **`ZIP`** — official Zillow Research Observed Rent Index (**ZORI**) NYC ZIP benchmark (`435` NY ZIPs).
 
-### 2. Neighborhood Grouping & Famous NYC Landmark Walking Filters
+### 3. Neighborhood Grouping & Famous NYC Landmark Walking Filters
 - **98 NYC Neighborhoods (`100%` coverage)** & **PLUTO Coordinates (`99.88%` coverage)**: Filter or group buildings dynamically by neighborhood (`Little Italy / Nolita`, `West Village`, `East Village`, `Chelsea`, `Hell's Kitchen`, `Union Square / Gramercy`, `Financial District`, `Upper West Side`, `Williamsburg`, `Astoria`, `LIC`, etc.).
 - **18 Famous NYC Landmarks (`<2 ms` walking-radius filter)**: One-click `0.25 mi` / `0.5 mi` / `1.0 mi` proximity filter and walking-time readout (`0.2 mi · 4m walk`) around **Penn Station**, **Port Authority**, **Union Square**, **W 4th St**, **Wall Street**, **Little Italy**, **Grand Central**, **Times Square**, **Central Park South**, **Columbia Univ.**, **Williamsburg**, **Downtown BK / Barclays**, **Prospect Park**, **Astoria**, **LIC / Court Sq**, **Flushing**, **Yankee Stadium**, and **St. George Ferry**.
 
@@ -77,8 +84,8 @@ flowchart LR
     DB --> SCORE["Parallel Rayon Scorer<br/>(src/scoring.rs)"]
     SCORE --> DB
     DB --> EXPORT["Edge Shard Exporter<br/>(src/export.rs · 3.57s)"]
-    EXPORT --> SHARDS["Cloudflare Pages + GitHub Pages<br/>meta.json + 5 20-Tuple Shards<br/>+ 256 FNV-1a Detail Buckets"]
-    SHARDS --> UI["Civic Broadsheet Web Ledger<br/>60fps Virtual Table · <2ms Geo/Search"]
+    EXPORT --> SHARDS["Cloudflare Pages + GitHub Pages<br/>meta.json + 5 21-Tuple Shards<br/>+ 256 FNV-1a Detail Buckets"]
+    SHARDS --> UI["Civic Broadsheet List & 60fps Map<br/>Collision-Culled Cards · <2ms Search"]
 ```
 
 ### GrowthHack Benchmark Highlights (`.auto/measure.sh`, release build)
@@ -86,11 +93,11 @@ flowchart LR
 - **`#!forbid(unsafe_code)` 100% Rust** — zero Python, zero `pdftotext`/Poppler wrappers, zero runtime JS dependencies.
 - **5-Borough PDF Extraction (`sync-dhcr`)**: **`3.17 s`** across all 5 DHCR PDFs using `pdf_inspector::extract_text_with_positions` + `rayon` with SHA-256 change detection.
 - **Tier 1 Listings + ZORI Rent Sync (`sync-listings`)**: **`908 ms`** concurrent listing fetch (`269` matched across `103` buildings) + **`0.90 s`** ZORI benchmark ingest.
-- **Shard Generation (`export`)**: **`3.57 s`** for `meta.json` + 5 20-element tuple borough shards + 256 FNV-1a detail buckets.
-- **Edge Wire Footprint (Brotli)**: **`1.03 MB`** for *all 5 boroughs combined* including coordinates, neighborhoods, and rent ranges (`mn.json` `284 KB`, `bk.json` `356 KB`, `qn.json` `192 KB`, `bx.json` `185 KB`, `si.json` `10 KB`), and **`90 KB`** max per detail bucket.
-- **Client Interactivity**: **`0.5–2.6 ms`** search, landmark radius, and availability filtering across 51,578 buildings with 60fps virtualized scrolling.
+- **Shard Generation (`export`)**: **`3.57–4.73 s`** for `meta.json` + 5 21-element tuple borough shards + 256 FNV-1a detail buckets.
+- **Edge Wire Footprint (Brotli)**: **`1.03 MB`** for *all 5 boroughs combined* including coordinates, neighborhoods, rent ranges, and bedroom bitmasks (`mn.json` `285 KB`, `bk.json` `357 KB`, `qn.json` `192 KB`, `bx.json` `185 KB`, `si.json` `10 KB`), and **`90 KB`** max per detail bucket.
+- **Client Interactivity**: **`0.5–2.6 ms`** search, rent range, landmark radius, and availability filtering across 51,578 buildings with 60fps virtualized table & collision-culled map rendering.
 
-Full SQLite DDL, raw Socrata column mappings, bitmask constants, and 20-tuple JSON shard contracts are documented in **[`SCHEMA.md`](SCHEMA.md)**.
+Full SQLite DDL, raw Socrata column mappings, bitmask constants, and 21-tuple JSON shard contracts are documented in **[`SCHEMA.md`](SCHEMA.md)**.
 
 ---
 
@@ -138,7 +145,8 @@ Unit templates in [`deploy/`](deploy/):
 - [x] **v0.1 — Canonical 5-Borough DHCR + HPD Pipeline & Edge Almanac**: 100% Rust PDF + Socrata ingestion, `BBL -> Building -> Unit` hierarchy, `0–100` Livability Index, and Cloudflare Pages deployment.
 - [x] **v0.2 — Tier 1 Live Open Listings Matcher & Dual Edge Deploy**: Inverted-join `O(1)` Rust address/BBL matcher (`sync-listings`), Housing Connect + direct RS landlord availability connectors, and dual deployment on Cloudflare Pages & GitHub Pages.
 - [x] **v0.3 — Civic Broadsheet Redesign, `0–10` Health Meters, 100% Rent Estimates & Landmark Proximity**: Positive `0–10` pillar health meters, 5 Tier 1 connectors (`269` live listings / `103` buildings), Zillow ZORI + historical rent benchmarks, `98` NYC neighborhoods, and `18` famous NYC landmark walking-radius filters.
-- [ ] **v0.4 — Tier 2 Licensed Broker Feeds (`REBNY RLS` / `RentCast`)**: Optional API-key connectors extending live unit availability across broker-represented rent-stabilized buildings citywide (see [`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)).
+- [x] **v0.4 — Est. Rent Dual-Range Filter & Zero-Dependency 60fps Apartment Map**: Sub-millisecond rent range slider + interactive slippy map (`List | Map`) with green active-listing cards, grey est-rent cards, `beds_mask` progressive zoom detail, and 2D collision culling.
+- [ ] **v0.5 — Tier 2 Licensed Broker Feeds (`REBNY RLS` / `RentCast`)**: Optional API-key connectors extending live unit availability across broker-represented rent-stabilized buildings citywide (see [`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)).
 
 ---
 

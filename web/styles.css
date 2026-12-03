@@ -602,6 +602,105 @@ p {
   display: none;
 }
 
+/* Est. Rent Dual-Range Slider */
+.rent-range-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 44px;
+  padding: 0.35rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.rent-range-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.dual-slider {
+  position: relative;
+  width: 132px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+}
+
+.dual-slider-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.dual-slider-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: translateX(0%) scaleX(1);
+}
+
+.dual-range-input {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  background: transparent;
+  pointer-events: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.dual-range-input::-webkit-slider-thumb {
+  pointer-events: auto;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 2px solid var(--accent);
+  cursor: ew-resize;
+}
+
+.dual-range-input::-moz-range-thumb {
+  pointer-events: auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 2px solid var(--accent);
+  cursor: ew-resize;
+}
+
+.dual-range-input::-webkit-slider-runnable-track {
+  background: transparent;
+}
+
+.dual-range-input::-moz-range-track {
+  background: transparent;
+}
+
+.rent-range-readout {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink);
+  min-width: 78px;
+  text-align: right;
+  white-space: nowrap;
+}
+
 /* Main Content */
 .main-content {
   padding-top: 0.9rem;
@@ -796,9 +895,365 @@ p {
 
 .results-toolbar {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.results-toolbar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.view-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  min-width: 70px;
+  justify-content: center;
+  padding: 0.35rem 0.75rem;
+  border: none;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  transition: background-color var(--dur-fast) var(--ease-out),
+              color var(--dur-fast) var(--ease-out);
+}
+
+.view-toggle-btn:last-child {
+  border-right: none;
+}
+
+.view-toggle-btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+/* Interactive Apartment Map View */
+.map-view-wrap[hidden],
+.table-frame[hidden] {
+  display: none;
+}
+
+.map-view-wrap {
+  display: block;
+}
+
+.map-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(440px, 66dvh, 760px);
+  overflow: hidden;
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.map-stage.is-panning {
+  cursor: grabbing;
+}
+
+.map-tile-layer,
+.map-dot-canvas,
+.map-overlay-layer,
+.map-card-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.map-tile-layer,
+.map-dot-canvas,
+.map-overlay-layer {
+  pointer-events: none;
+}
+
+.map-tile-layer {
+  filter: saturate(0.42) contrast(0.95) brightness(1.03);
+}
+
+[data-theme="dark"] .map-tile-layer {
+  filter: invert(100%) hue-rotate(180deg) saturate(0.42) brightness(0.84) contrast(0.96);
+}
+
+.map-tile {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+.map-overlay-svg {
+  position: absolute;
+  inset: 0;
+}
+
+.map-radius-circle {
+  fill: rgba(24, 73, 169, 0.08);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+[data-theme="dark"] .map-radius-circle {
+  fill: rgba(88, 166, 255, 0.12);
+}
+
+.map-landmark-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  transform-origin: center center;
+  margin-left: -7px;
+  margin-top: -12px;
+}
+
+.map-landmark-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 2.5px solid #ffffff;
+  flex-shrink: 0;
+}
+
+.map-landmark-label {
+  padding: 0.15rem 0.48rem;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Modern Apartment Price+Beds Map Cards */
+.map-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.5rem;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  font-variant-numeric: tabular-nums;
+  transition: transform var(--dur-fast) var(--ease-out),
+              background-color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out);
+}
+
+.map-card-active {
+  z-index: 4;
+  background: #15803d;
+  color: #ffffff;
+  border: 1.5px solid #ffffff;
+}
+
+[data-theme="dark"] .map-card-active {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: #0d1117;
+}
+
+.map-card-est {
+  z-index: 2;
+  background: #ffffff;
+  color: #334155;
+  border: 1px solid #94a3b8;
+}
+
+[data-theme="dark"] .map-card-est {
+  background: #1e293b;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+
+.map-card.is-selected {
+  z-index: 6;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mc-beds {
+  opacity: 0.88;
+  font-weight: 600;
+}
+
+.mc-grade {
+  display: inline-grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 3px;
+  border-radius: 3px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.map-card-active .mc-grade {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.map-card-est .mc-grade-a { background: var(--health-good-bg); color: var(--health-good-ink); }
+.map-card-est .mc-grade-b { background: var(--grade-b-bg); color: var(--grade-b-ink); }
+.map-card-est .mc-grade-c { background: var(--health-watch-bg); color: var(--health-watch-ink); }
+.map-card-est .mc-grade-d { background: var(--grade-d-bg); color: var(--grade-d-ink); }
+.map-card-est .mc-grade-f { background: var(--health-poor-bg); color: var(--health-poor-ink); }
+
+/* Floating Map Legend, Tooltip, Controls & Attribution */
+.map-legend {
+  position: absolute;
+  top: 0.65rem;
+  left: 0.65rem;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.6rem;
+  max-width: calc(100% - 4.5rem);
+  padding: 0.4rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-translucent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .map-legend {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+.map-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.ml-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.ml-dot-active { background: #15803d; }
+.ml-dot-est    { background: #64748b; }
+
+.map-legend-sep {
+  color: var(--border-strong);
+}
+
+.map-legend-stats {
+  font-family: var(--font-mono);
+  color: var(--ink-secondary);
+}
+
+.map-legend-hint {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.map-tooltip {
+  position: absolute;
+  left: 0.65rem;
+  bottom: 0.65rem;
+  z-index: 9;
+  max-width: min(460px, calc(100% - 10rem));
+  padding: 0.4rem 0.65rem;
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.map-tooltip[hidden] {
+  display: none;
+}
+
+.map-controls {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.65rem;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.map-ctrl-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  display: inline-grid;
+  place-items: center;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.map-ctrl-btn:last-child {
+  border-bottom: none;
+}
+
+.map-attribution {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.45rem;
+  z-index: 7;
+  padding: 0.12rem 0.42rem;
+  border-radius: 3px;
+  background: var(--surface-translucent);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  pointer-events: none;
 }
 
 .results-heading {
@@ -1949,6 +2404,20 @@ p {
     background-color: var(--surface-hover);
   }
 
+  .map-ctrl-btn:hover {
+    background-color: var(--surface-hover);
+  }
+
+  .map-card-active:hover {
+    background-color: #166534;
+    z-index: 7;
+  }
+
+  .map-card-est:hover {
+    border-color: var(--ink);
+    z-index: 7;
+  }
+
   .dist-seg:hover {
     opacity: 0.88;
   }
@@ -2041,6 +2510,14 @@ p {
 
   .table-viewport {
     height: clamp(380px, 58dvh, 620px);
+  }
+
+  .map-stage {
+    height: clamp(380px, 58dvh, 580px);
+  }
+
+  .map-legend-hint {
+    display: none;
   }
 
   .bldg-row {

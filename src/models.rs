@@ -148,6 +148,39 @@ pub mod rent_source {
     }
 }
 
+/// Bedroom availability bitmask (`u8`) stored at `BoroughRow.20` (`beds_mask`).
+pub mod beds_mask {
+    pub const NONE: u8 = 0;
+    pub const STUDIO: u8 = 1 << 0; // 1 (<= 0.5 BR)
+    pub const BR1: u8 = 1 << 1; // 2 (<= 1.5 BR)
+    pub const BR2: u8 = 1 << 2; // 4 (<= 2.5 BR)
+    pub const BR3_PLUS: u8 = 1 << 3; // 8 (> 2.5 BR)
+    pub const ZIP_DEFAULT_1_2BR: u8 = BR1 | BR2; // 6
+}
+
+/// Computes `beds_mask` (`1=Studio, 2=1BR, 4=2BR, 8=3BR+`) from an iterator of `f32` bedroom counts.
+pub fn beds_mask_from_iter<I>(beds: I) -> u8
+where
+    I: IntoIterator<Item = f32>,
+{
+    let mut mask = 0u8;
+    for b in beds {
+        if !b.is_finite() || b < 0.0 {
+            continue;
+        }
+        if b <= 0.5 {
+            mask |= beds_mask::STUDIO;
+        } else if b <= 1.5 {
+            mask |= beds_mask::BR1;
+        } else if b <= 2.5 {
+            mask |= beds_mask::BR2;
+        } else {
+            mask |= beds_mask::BR3_PLUS;
+        }
+    }
+    mask
+}
+
 /// Extracts DHCR regulatory status bitflags from STATUS1/STATUS2/STATUS3 text,
 /// tolerating intra-word PDF kerning spaces (e.g. `"GAR DEN COMPL EX"`).
 pub fn parse_dhcr_status_flags(status1: &str, status2: Option<&str>, status3: Option<&str>) -> u16 {
@@ -568,8 +601,8 @@ pub struct MetaFile {
     pub boroughs: BTreeMap<String, BoroughSummary>,
 }
 
-/// Positional 20-element tuple struct serialized by `serde_json` as a compact JSON array:
-/// `[id, bbl, addr, addr2, zip, units, score, grade, flags, open_c, heat, pests, bedbugs, lot_bldgs, rent_min, rent_max, rent_source, nbhd_idx, lat_e4, lon_e4]`.
+/// Positional 21-element tuple struct serialized by `serde_json` as a compact JSON array:
+/// `[id, bbl, addr, addr2, zip, units, score, grade, flags, open_c, heat, pests, bedbugs, lot_bldgs, rent_min, rent_max, rent_source, nbhd_idx, lat_e4, lon_e4, beds_mask]`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BoroughRow(
     pub String, // 0: id ("1015380021-01")
@@ -592,9 +625,10 @@ pub struct BoroughRow(
     pub u16,    // 17: nbhd_idx (index into BoroughShard.neighborhoods; 0 = Unknown / "")
     pub i32,    // 18: lat_e4 ((lat * 10_000.0).round() as i32, 0 if missing)
     pub i32,    // 19: lon_e4 ((lon * 10_000.0).round() as i32, 0 if missing)
+    pub u8,     // 20: beds_mask (1=Studio, 2=1BR, 4=2BR, 8=3BR+; 0=unknown)
 );
 
-pub const BOROUGH_SHARD_COLUMNS: [&str; 20] = [
+pub const BOROUGH_SHARD_COLUMNS: [&str; 21] = [
     "id",
     "bbl",
     "addr",
@@ -615,6 +649,7 @@ pub const BOROUGH_SHARD_COLUMNS: [&str; 20] = [
     "nbhd_idx",
     "lat_e4",
     "lon_e4",
+    "beds_mask",
 ];
 
 /// `web/data/<boro>.json` (`mn.json`, `bx.json`, `bk.json`, `qn.json`, `si.json`).
@@ -898,9 +933,14 @@ mod tests {
             1,
             407821,
             -739514,
+            beds_mask::ZIP_DEFAULT_1_2BR,
         );
         let json = serde_json::to_string(&row).unwrap();
         assert!(json.starts_with("[\"1015380021-01\",\"1015380021\","));
+
+        assert_eq!(beds_mask_from_iter([0.0, 1.0, 2.0, 3.0]), 1 | 2 | 4 | 8);
+        assert_eq!(beds_mask_from_iter([0.5, 2.5]), 1 | 4);
+        assert_eq!(beds_mask_from_iter(std::iter::empty()), 0);
 
         let bd = ScoreBreakdown::from_penalties(0.0, 15.0, 25.0, 3.0);
         assert_eq!(bd.heat_score, 10.0);

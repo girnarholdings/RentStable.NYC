@@ -38,6 +38,9 @@
     ZIP: 3,
   };
 
+  const RENT_SLIDER_MIN = 1000;
+  const RENT_SLIDER_MAX = 8000;
+
   // Curated Famous NYC Landmarks (coordinates verified in WGS84)
   const LANDMARKS = [
     { id: 'penn_station', name: 'Penn Station', group: 'Manhattan Transit & Hubs', boro: 'mn', lat: 40.7506, lon: -73.9935 },
@@ -233,6 +236,10 @@
     neighborhood: '',
     landmarkId: '',
     radiusMi: 0.5,
+    rentFilterMin: RENT_SLIDER_MIN,
+    rentFilterMax: RENT_SLIDER_MAX,
+    viewMode: 'list', // 'list' | 'map'
+    mapInstance: null,
     groupByNbhd: false,
     grades: new Set(),
     toggles: {
@@ -278,6 +285,24 @@
     sortSelect: document.getElementById('sort-select'),
     sortOptDistance: document.getElementById('sort-opt-distance'),
     groupNbhdBtn: document.getElementById('group-nbhd-btn'),
+    rentMinRange: document.getElementById('rent-min-range'),
+    rentMaxRange: document.getElementById('rent-max-range'),
+    rentSliderFill: document.getElementById('rent-slider-fill'),
+    rentRangeReadout: document.getElementById('rent-range-readout'),
+    viewToggle: document.getElementById('view-toggle'),
+    listViewWrap: document.getElementById('list-view-wrap'),
+    mapViewWrap: document.getElementById('map-view-wrap'),
+    mapStage: document.getElementById('map-stage'),
+    mapTileLayer: document.getElementById('map-tile-layer'),
+    mapDotCanvas: document.getElementById('map-dot-canvas'),
+    mapOverlayLayer: document.getElementById('map-overlay-layer'),
+    mapCardLayer: document.getElementById('map-card-layer'),
+    mapTooltip: document.getElementById('map-tooltip'),
+    mapLegendStats: document.getElementById('map-legend-stats'),
+    mapLegendHint: document.getElementById('map-legend-hint'),
+    mapZoomIn: document.getElementById('map-zoom-in'),
+    mapZoomOut: document.getElementById('map-zoom-out'),
+    mapFitBtn: document.getElementById('map-fit-btn'),
     clearFiltersBtn: document.getElementById('clear-filters-btn'),
     openListingsChipCount: document.getElementById('open-listings-chip-count'),
 
@@ -353,6 +378,7 @@
     document.documentElement.setAttribute('data-theme', next);
     try { localStorage.setItem('nyc-rs-theme', next); } catch (_) {}
     syncThemeButton();
+    if (state.mapInstance) state.mapInstance.setThemeChanged();
   }
 
   // ---- Populate Landmark Selector ----
@@ -440,6 +466,7 @@
       const nbhdIdx = (r.length > 17 ? (r[17] | 0) : 0);
       const latE4 = (r.length > 18 ? (r[18] | 0) : 0);
       const lonE4 = (r.length > 19 ? (r[19] | 0) : 0);
+      const bedsMask = (r.length > 20 ? (r[20] | 0) : 0);
 
       const nbhd = (nbhdIdx > 0 && nbhdIdx < nbhds.length) ? (nbhds[nbhdIdx] || '') : '';
       const lat = latE4 !== 0 ? latE4 / 10000 : 0;
@@ -464,6 +491,7 @@
         rentMin,
         rentMax,
         rentSrc,
+        bedsMask,
         nbhd,
         lat,
         lon,
@@ -585,6 +613,7 @@
     if (state.query.trim() !== '') return true;
     if (state.neighborhood !== '') return true;
     if (state.landmarkId !== '') return true;
+    if (state.rentFilterMin > RENT_SLIDER_MIN || state.rentFilterMax < RENT_SLIDER_MAX) return true;
     if (state.grades.size > 0) return true;
     if (state.topRatedMode) return true;
     for (const k in state.toggles) {
@@ -631,7 +660,7 @@
     return items;
   }
 
-  function applyFiltersAndRender(resetScroll = true) {
+  function applyFiltersAndRender(resetScroll = true, fitMap = false) {
     const t0 = performance.now();
     ensureSourceSorted();
 
@@ -645,6 +674,12 @@
     const lmLon = lm ? lm.lon : 0;
     const radMi = state.radiusMi;
     const radSq = radMi * radMi;
+
+    const rMin = state.rentFilterMin;
+    const rMax = state.rentFilterMax;
+    const hasRentMin = rMin > RENT_SLIDER_MIN;
+    const hasRentMax = rMax < RENT_SLIDER_MAX;
+    const hasRentFilter = hasRentMin || hasRentMax;
 
     const grades = state.grades;
     const hasGrades = grades.size > 0;
@@ -673,6 +708,14 @@
       if (f421a && (r.flags & FLAGS.STATUS_421A) === 0) continue;
       if (fJ51 && (r.flags & FLAGS.STATUS_J51) === 0) continue;
       if (fMulti && ((r.flags & FLAGS.MULTI_BLDG_LOT) === 0 && r.lotBldgs <= 1)) continue;
+
+      if (hasRentFilter) {
+        if (r.rentSrc === 0) continue;
+        const bMin = r.rentMin || r.rentMax;
+        const bMax = r.rentMax || r.rentMin;
+        if (hasRentMin && bMax < rMin) continue;
+        if (hasRentMax && bMin > rMax) continue;
+      }
 
       if (lm) {
         if (r.lat === 0 || r.lon === 0) continue;
@@ -721,6 +764,62 @@
     syncControlsUI();
     renderLedgerStrip();
     renderResultsTable(resetScroll);
+    syncMapData(fitMap);
+  }
+
+  function ensureMapInstance() {
+    if (state.mapInstance || !window.RentStableMap) return state.mapInstance;
+    state.mapInstance = window.RentStableMap.create({
+      stage: dom.mapStage,
+      tileLayer: dom.mapTileLayer,
+      dotCanvas: dom.mapDotCanvas,
+      overlayLayer: dom.mapOverlayLayer,
+      cardLayer: dom.mapCardLayer,
+      tooltipEl: dom.mapTooltip,
+      legendStatsEl: dom.mapLegendStats,
+      legendHintEl: dom.mapLegendHint,
+      onSelectBuilding: (id, bbl) => openInspector(id, bbl),
+    });
+    return state.mapInstance;
+  }
+
+  function syncMapData(shouldFit) {
+    if (!state.mapInstance) return;
+    const lm = state.landmarkId ? LANDMARK_MAP.get(state.landmarkId) : null;
+    state.mapInstance.setData({
+      rows: state.filteredRows,
+      boro: state.activeBoro,
+      landmark: lm,
+      radiusMi: state.radiusMi,
+      shouldFit: Boolean(shouldFit),
+    });
+  }
+
+  function setViewMode(mode) {
+    const next = mode === 'map' ? 'map' : 'list';
+    state.viewMode = next;
+    dom.listViewWrap.hidden = next === 'map';
+    dom.mapViewWrap.hidden = next !== 'map';
+    dom.viewToggle.querySelectorAll('.view-toggle-btn').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.view === next));
+    });
+
+    if (next === 'map') {
+      const map = ensureMapInstance();
+      if (map) {
+        const lm = state.landmarkId ? LANDMARK_MAP.get(state.landmarkId) : null;
+        map.setData({
+          rows: state.filteredRows,
+          boro: state.activeBoro,
+          landmark: lm,
+          radiusMi: state.radiusMi,
+          shouldFit: true,
+        });
+        map.setVisible(true);
+      }
+    } else if (state.mapInstance) {
+      state.mapInstance.setVisible(false);
+    }
   }
 
   // ---- Borough Selection ----
@@ -764,7 +863,7 @@
       state.sourcePool = combined;
       state.sourceSortedBy = null;
       populateNeighborhoodSelect();
-      applyFiltersAndRender(true);
+      applyFiltersAndRender(true, true);
     } catch (err) {
       if (token !== state.loadToken) return;
       dom.errorMessage.textContent = err && err.message ? err.message : 'Unable to load borough shard.';
@@ -877,6 +976,34 @@
     }
   }
 
+  function formatRentK(val) {
+    return `$${(val / 1000).toFixed(val % 1000 === 0 ? 0 : 1)}k`;
+  }
+
+  function syncRentSliderUI() {
+    const min = state.rentFilterMin;
+    const max = state.rentFilterMax;
+    const span = RENT_SLIDER_MAX - RENT_SLIDER_MIN;
+    const leftPct = ((min - RENT_SLIDER_MIN) / span) * 100;
+    const widthRatio = Math.max(0.01, (max - min) / span);
+
+    dom.rentMinRange.value = String(min);
+    dom.rentMaxRange.value = String(max);
+    dom.rentSliderFill.style.transform = `translateX(${leftPct.toFixed(2)}%) scaleX(${widthRatio.toFixed(4)})`;
+
+    const hasMin = min > RENT_SLIDER_MIN;
+    const hasMax = max < RENT_SLIDER_MAX;
+    if (!hasMin && !hasMax) {
+      dom.rentRangeReadout.textContent = 'Any Rent';
+    } else if (hasMin && !hasMax) {
+      dom.rentRangeReadout.textContent = `${formatRentK(min)}+`;
+    } else if (!hasMin && hasMax) {
+      dom.rentRangeReadout.textContent = `≤ ${formatRentK(max)}`;
+    } else {
+      dom.rentRangeReadout.textContent = `${formatRentK(min)}–${formatRentK(max)}`;
+    }
+  }
+
   function syncControlsUI() {
     dom.searchClear.hidden = state.query.length === 0;
     dom.searchHint.hidden = state.query.length > 0;
@@ -887,6 +1014,7 @@
     dom.neighborhoodSelect.value = state.neighborhood;
     dom.sortSelect.value = state.sortBy;
     dom.groupNbhdBtn.setAttribute('aria-pressed', String(state.groupByNbhd));
+    syncRentSliderUI();
 
     document.querySelectorAll('.toggle-btn[data-grade]').forEach((btn) => {
       btn.setAttribute('aria-pressed', String(state.grades.has(btn.dataset.grade)));
@@ -932,6 +1060,7 @@
 
     state.lastRangeKey = '';
     paintVisibleRows();
+    if (state.mapInstance) state.mapInstance.setSelectedId(state.selectedId);
   }
 
   function renderSignalTokens(r) {
@@ -1035,6 +1164,7 @@
     state.rafId = window.requestAnimationFrame(() => {
       state.rafId = null;
       paintVisibleRows();
+    if (state.mapInstance) state.mapInstance.setSelectedId(state.selectedId);
     });
   }
 
@@ -1059,6 +1189,7 @@
     state.drawer.activeTab = 'violations';
 
     paintVisibleRows();
+    if (state.mapInstance) state.mapInstance.setSelectedId(state.selectedId);
 
     if (row) {
       populateDrawerHeader({
@@ -1492,6 +1623,8 @@
     dom.searchInput.value = '';
     state.neighborhood = '';
     state.landmarkId = '';
+    state.rentFilterMin = RENT_SLIDER_MIN;
+    state.rentFilterMax = RENT_SLIDER_MAX;
     state.groupByNbhd = false;
     state.grades.clear();
     for (const k in state.toggles) state.toggles[k] = false;
@@ -1501,7 +1634,7 @@
       state.sortBy = state.sortBeforeLandmark || 'score_desc';
     }
     state.sortBeforeLandmark = null;
-    applyFiltersAndRender(true);
+    applyFiltersAndRender(true, true);
   }
 
   function toggleTopRated() {
@@ -1539,12 +1672,42 @@
       state.sortBy = state.sortBeforeLandmark || 'score_desc';
       state.sortBeforeLandmark = null;
     }
-    applyFiltersAndRender(true);
+    applyFiltersAndRender(true, true);
   }
 
   // ---- Events ----
   function bindEvents() {
     dom.themeToggle.addEventListener('click', toggleTheme);
+
+    dom.viewToggle.addEventListener('click', (e) => {
+      const btn = e.target.closest('.view-toggle-btn');
+      if (!btn || !btn.dataset.view) return;
+      setViewMode(btn.dataset.view);
+    });
+
+    dom.rentMinRange.addEventListener('input', (e) => {
+      let val = Number(e.target.value) || RENT_SLIDER_MIN;
+      if (val > state.rentFilterMax - 100) val = Math.max(RENT_SLIDER_MIN, state.rentFilterMax - 100);
+      state.rentFilterMin = val;
+      applyFiltersAndRender(true, false);
+    });
+
+    dom.rentMaxRange.addEventListener('input', (e) => {
+      let val = Number(e.target.value) || RENT_SLIDER_MAX;
+      if (val < state.rentFilterMin + 100) val = Math.min(RENT_SLIDER_MAX, state.rentFilterMin + 100);
+      state.rentFilterMax = val;
+      applyFiltersAndRender(true, false);
+    });
+
+    dom.mapZoomIn.addEventListener('click', () => {
+      if (state.mapInstance) state.mapInstance.zoomBy(1.0);
+    });
+    dom.mapZoomOut.addEventListener('click', () => {
+      if (state.mapInstance) state.mapInstance.zoomBy(-1.0);
+    });
+    dom.mapFitBtn.addEventListener('click', () => {
+      if (state.mapInstance) state.mapInstance.resetView();
+    });
 
     dom.boroughPills.addEventListener('click', (e) => {
       const btn = e.target.closest('.boro-tab');
@@ -1574,14 +1737,14 @@
     dom.neighborhoodSelect.addEventListener('change', (e) => {
       state.neighborhood = e.target.value;
       if (state.neighborhood) state.groupByNbhd = false;
-      applyFiltersAndRender(true);
+      applyFiltersAndRender(true, true);
     });
 
     dom.landmarkSelect.addEventListener('change', (e) => onLandmarkChange(e.target.value));
 
     dom.radiusSelect.addEventListener('change', (e) => {
       state.radiusMi = Number(e.target.value) || 0.5;
-      applyFiltersAndRender(true);
+      applyFiltersAndRender(true, true);
     });
 
     dom.sortSelect.addEventListener('change', (e) => {
@@ -1656,6 +1819,7 @@
     dom.drawerDialog.addEventListener('close', () => {
       state.selectedId = null;
       paintVisibleRows();
+    if (state.mapInstance) state.mapInstance.setSelectedId(state.selectedId);
     });
 
     dom.drawerRetryBtn.addEventListener('click', () => {
@@ -1681,6 +1845,7 @@
       const targetId = btn.dataset.inspectBldg;
       state.selectedId = targetId;
       paintVisibleRows();
+    if (state.mapInstance) state.mapInstance.setSelectedId(state.selectedId);
       renderDrawerDetails(state.drawer.lotDetail, targetId);
     });
 
@@ -1725,6 +1890,9 @@
         const lmObj = LANDMARK_MAP.get(lm);
         if (b === '' && lmObj) boro = lmObj.boro;
       }
+      if ((params.get('view') || '').toLowerCase() === 'map') {
+        state.viewMode = 'map';
+      }
     } catch (_) {}
     return boro;
   }
@@ -1733,7 +1901,11 @@
     syncThemeButton();
     populateLandmarkSelect();
     bindEvents();
-    selectBorough(resolveInitialState(), true);
+    const initialBoro = resolveInitialState();
+    if (state.viewMode === 'map') {
+      setViewMode('map');
+    }
+    selectBorough(initialBoro, true);
   }
 
   if (document.readyState === 'loading') {

@@ -173,7 +173,7 @@ All serde structs live in `src/models.rs` (`MetaFile`, `BoroughShard`, `BoroughR
 Keys in `boroughs` are `"mn"`, `"bx"`, `"bk"`, `"qn"`, `"si"`. `top_buildings` has up to 20 highest-scoring buildings in that borough (preferring buildings with known registered units >= 6 so real multi-family buildings headline the leaderboard); `worst_buildings` has up to 20 lowest-scoring buildings.
 
 ### 4.2 `web/data/<boro>.json` (`mn.json`, `bx.json`, `bk.json`, `qn.json`, `si.json` — `models::BoroughShard`)
-Compact 20-element positional tuple rows (`BoroughRow`) + deduplicated `neighborhoods` lookup table for `<10ms` `JSON.parse`, `<2ms` landmark proximity distance filter, and compact Brotli shards:
+Compact 21-element positional tuple rows (`BoroughRow`) + deduplicated `neighborhoods` lookup table for `<10ms` `JSON.parse`, `<2ms` landmark proximity distance filter, and compact Brotli shards:
 ```json
 {
   "boro": "mn",
@@ -181,11 +181,11 @@ Compact 20-element positional tuple rows (`BoroughRow`) + deduplicated `neighbor
   "columns": [
     "id", "bbl", "addr", "addr2", "zip", "units", "score", "grade", "flags",
     "open_c", "heat", "pests", "bedbugs", "lot_bldgs",
-    "rent_min", "rent_max", "rent_source", "nbhd_idx", "lat_e4", "lon_e4"
+    "rent_min", "rent_max", "rent_source", "nbhd_idx", "lat_e4", "lon_e4", "beds_mask"
   ],
   "neighborhoods": ["", "Chelsea", "East Village", "Upper East Side", "Upper West Side"],
   "rows": [
-    ["1015380021-01", "1015380021", "235 EAST 92 ST", "", "10128", 48, 88.5, "A", 0, 0, 0, 0, 0, 1, 2950, 3680, 3, 3, 407821, -739514]
+    ["1015380021-01", "1015380021", "235 EAST 92 ST", "", "10128", 48, 88.5, "A", 0, 0, 0, 0, 0, 1, 2950, 3680, 3, 3, 407821, -739514, 6]
   ]
 }
 ```
@@ -193,7 +193,7 @@ Compact 20-element positional tuple rows (`BoroughRow`) + deduplicated `neighbor
 - `neighborhoods[0]` is ALWAYS `""` (Unknown / unmapped).
 - `neighborhoods[1..]` are the sorted unique neighborhood names in that borough (`shard.neighborhoods[row[17]]`).
 
-**Exact Positional Indices (`row[0..19]`)**:
+**Exact Positional Indices (`row[0..20]`)**:
 - `row[0]`: `id` (`string`, e.g. `"1015380021-01"`)
 - `row[1]`: `bbl` (`string`, 10-digit BBL)
 - `row[2]`: `addr` (`string`, primary street address)
@@ -214,6 +214,7 @@ Compact 20-element positional tuple rows (`BoroughRow`) + deduplicated `neighbor
 - `row[17]`: `nbhd_idx` (`number`, `u16` index into `shard.neighborhoods`; `0` = Unknown/`""`)
 - `row[18]`: `lat_e4` (`number`, `Math.round(lat * 10000)` e.g. `407821` = `40.7821°N`, ~11m precision; `0` if missing)
 - `row[19]`: `lon_e4` (`number`, `Math.round(lon * 10000)` e.g. `-739514` = `-73.9514°W`, ~8m precision; `0` if missing)
+- `row[20]`: `beds_mask` (`number`, `u8` bitmask `models::beds_mask`: `1`=Studio, `2`=1BR, `4`=2BR, `8`=3BR+; `6`=`1–2BR` ZIP benchmark; `0`=unknown)
 
 ### 4.3 `web/data/details/<2-hex-prefix>.json` (`00.json`..`ff.json` — `models::DetailShardMap`)
 256 bucket files keyed by 10-digit parent `bbl` so clicking any building loads its entire parent BBL, all sibling sub-buildings on the lot, reported apartment/unit breakdown, and recent violations/complaints in one tiny (~15–40 KB Brotli) cacheable request.
