@@ -357,7 +357,8 @@
     radiusMi: 0.5,
     rentFilterMin: RENT_SLIDER_MIN,
     rentFilterMax: RENT_SLIDER_MAX,
-    viewMode: 'list', // 'list' | 'map'
+    viewMode: 'map', // 'map' | 'list'
+    filtersOpen: false,
     mapInstance: null,
     groupByNbhd: false,
     grades: new Set(),
@@ -391,9 +392,20 @@
 
   // ---- DOM References ----
   const dom = {
+    appShell: document.getElementById('app-shell'),
+    siteTopbar: document.getElementById('site-topbar'),
     headerFreshness: document.getElementById('header-freshness'),
     themeToggle: document.getElementById('theme-toggle'),
     boroughPills: document.getElementById('borough-pills'),
+    filtersToggleBtn: document.getElementById('filters-toggle-btn'),
+    filtersActiveBadge: document.getElementById('filters-active-badge'),
+    filtersPanel: document.getElementById('filters-panel'),
+    filtersBackdrop: document.getElementById('filters-backdrop'),
+    filtersDoneBtn: document.getElementById('filters-done-btn'),
+    filtersSummaryLine: document.getElementById('filters-summary-line'),
+    availAllCount: document.getElementById('avail-all-count'),
+    availLiveCount: document.getElementById('avail-live-count'),
+    almanacInlineSummary: document.getElementById('almanac-inline-summary'),
     searchInput: document.getElementById('search-input'),
     searchHint: document.getElementById('search-hint'),
     searchClear: document.getElementById('search-clear'),
@@ -535,7 +547,7 @@
       if (nb) counts.set(nb, (counts.get(nb) || 0) + 1);
     }
     const sorted = Array.from(counts.entries()).sort((a, b) => cmpAscii(a[0], b[0]));
-    const parts = ['<option value="">Neighborhoods</option>'];
+    const parts = ['<option value="">All Neighborhoods</option>'];
     for (const [name, cnt] of sorted) {
       parts.push(`<option value="${escapeHtml(name)}">${escapeHtml(name)} (${fmtInt.format(cnt)})</option>`);
     }
@@ -696,20 +708,23 @@
   function renderMetaCounts() {
     if (!state.meta) return;
     const totals = state.meta.totals || {};
-    const allEl = document.querySelector('[data-count-for="all"]');
-    if (allEl && typeof totals.buildings === 'number') {
-      allEl.textContent = fmtInt.format(totals.buildings);
+    const allBtn = dom.boroughPills && dom.boroughPills.querySelector('[data-boro="all"]');
+    if (allBtn && typeof totals.buildings === 'number') {
+      allBtn.title = `All NYC — ${fmtInt.format(totals.buildings)} buildings`;
     }
     for (const code of BORO_ORDER) {
       const b = state.meta.boroughs && state.meta.boroughs[code];
-      const el = document.querySelector(`[data-count-for="${code}"]`);
-      if (el) {
-        el.textContent = b && typeof b.buildings === 'number' ? fmtInt.format(b.buildings) : '0';
+      const btn = dom.boroughPills && dom.boroughPills.querySelector(`[data-boro="${code}"]`);
+      if (btn && BOROUGHS[code]) {
+        const cnt = b && typeof b.buildings === 'number' ? fmtInt.format(b.buildings) : '0';
+        btn.title = `${BOROUGHS[code].name} — ${cnt} buildings`;
       }
     }
     const dhcrYear = state.meta.dhcr_year || 2025;
     const genDate = state.meta.generated_at ? formatIsoDate(state.meta.generated_at) : '';
-    dom.headerFreshness.textContent = genDate ? `DHCR ${dhcrYear} · ${genDate}` : `DHCR ${dhcrYear}`;
+    if (dom.headerFreshness) {
+      dom.headerFreshness.textContent = genDate ? `DHCR ${dhcrYear} · Updated ${genDate}` : `DHCR ${dhcrYear}`;
+    }
   }
 
   // ---- Sorting ----
@@ -941,9 +956,49 @@
     });
   }
 
+  function syncTopbarHeight() {
+    if (!dom.siteTopbar) return;
+    const h = Math.round(dom.siteTopbar.getBoundingClientRect().height);
+    if (h >= 40) {
+      document.documentElement.style.setProperty('--topbar-h', `${h}px`);
+    }
+    if (state.mapInstance && state.viewMode === 'map') {
+      state.mapInstance.invalidateSize();
+    }
+  }
+
+  function setFiltersOpen(isOpen) {
+    const next = Boolean(isOpen);
+    state.filtersOpen = next;
+    if (dom.filtersPanel) dom.filtersPanel.hidden = !next;
+    if (dom.filtersBackdrop) dom.filtersBackdrop.hidden = !next;
+    if (dom.filtersToggleBtn) dom.filtersToggleBtn.setAttribute('aria-expanded', String(next));
+    if (state.mapInstance && state.viewMode === 'map') {
+      window.requestAnimationFrame(() => {
+        if (state.mapInstance) state.mapInstance.invalidateSize();
+      });
+    }
+  }
+
+  function countTrayFilters() {
+    let n = 0;
+    if (state.rentFilterMin > RENT_SLIDER_MIN || state.rentFilterMax < RENT_SLIDER_MAX) n++;
+    if (state.grades.size > 0) n++;
+    if (state.topRatedMode) n++;
+    if (state.neighborhood !== '') n++;
+    if (state.landmarkId !== '') n++;
+    if (state.groupByNbhd) n++;
+    const trayKeys = ['no_heat', 'no_pests', 'zero_class_c', 'is_421a', 'is_j51', 'multi_bldg'];
+    for (let i = 0; i < trayKeys.length; i++) {
+      if (state.toggles[trayKeys[i]]) n++;
+    }
+    return n;
+  }
+
   function setViewMode(mode) {
-    const next = mode === 'map' ? 'map' : 'list';
+    const next = mode === 'list' ? 'list' : 'map';
     state.viewMode = next;
+    if (dom.appShell) dom.appShell.setAttribute('data-view', next);
     dom.listViewWrap.hidden = next === 'map';
     dom.mapViewWrap.hidden = next !== 'map';
     dom.viewToggle.querySelectorAll('.view-toggle-btn').forEach((btn) => {
@@ -951,6 +1006,7 @@
     });
 
     if (next === 'map') {
+      syncTopbarHeight();
       const map = ensureMapInstance();
       if (map) {
         const lm = state.landmarkId ? LANDMARK_MAP.get(state.landmarkId) : null;
@@ -962,6 +1018,7 @@
           shouldFit: true,
         });
         map.setVisible(true);
+        map.invalidateSize();
       }
     } else if (state.mapInstance) {
       state.mapInstance.setVisible(false);
@@ -1089,17 +1146,37 @@
     const g = stats.grades || { a: 0, b: 0, c: 0, d: 0, f: 0 };
 
     // Live count of buildings with open listings in active borough
+    let openCount = 0;
+    for (let i = 0; i < state.sourcePool.length; i++) {
+      if ((state.sourcePool[i].flags & FLAGS.HAS_OPEN_LISTING) !== 0) openCount++;
+    }
     if (dom.openListingsChipCount) {
-      let openCount = 0;
-      for (let i = 0; i < state.sourcePool.length; i++) {
-        if ((state.sourcePool[i].flags & FLAGS.HAS_OPEN_LISTING) !== 0) openCount++;
-      }
       dom.openListingsChipCount.textContent = fmtInt.format(openCount);
+    }
+    if (dom.availAllCount) {
+      dom.availAllCount.textContent = fmtInt.format(state.sourcePool.length);
+    }
+    if (dom.availLiveCount) {
+      dom.availLiveCount.textContent = fmtInt.format(openCount);
+    }
+
+    const medianStr = total > 0 ? `${fmtScore.format(stats.median_score || 0)}` : '–';
+    const summaryStr = `${fmtInt.format(total)} buildings · Median ${medianStr} · ${fmtInt.format(openCount)} available now`;
+    if (dom.almanacInlineSummary) {
+      dom.almanacInlineSummary.textContent = summaryStr;
+    }
+    if (dom.filtersSummaryLine) {
+      dom.filtersSummaryLine.textContent = `${boroName} · ${summaryStr}`;
+    }
+    if (dom.filtersDoneBtn) {
+      dom.filtersDoneBtn.textContent = state.sourcePool.length > 0
+        ? `Show ${fmtInt.format(state.filteredRows.length)} Buildings`
+        : 'Done';
     }
 
     dom.statBuildings.textContent = fmtInt.format(total);
     dom.statUnits.textContent = fmtInt.format(stats.estimated_units || 0);
-    dom.statMedian.textContent = total > 0 ? `${fmtScore.format(stats.median_score || 0)}` : '–';
+    dom.statMedian.textContent = medianStr;
     dom.statClassC.textContent = fmtInt.format(stats.open_c_total || 0);
 
     const gradeKeys = [['A', g.a || 0], ['B', g.b || 0], ['C', g.c || 0], ['D', g.d || 0], ['F', g.f || 0]];
@@ -1168,6 +1245,18 @@
     document.querySelectorAll('.toggle-btn[data-filter]').forEach((btn) => {
       btn.setAttribute('aria-pressed', String(Boolean(state.toggles[btn.dataset.filter])));
     });
+    document.querySelectorAll('.avail-seg-btn[data-avail-mode]').forEach((btn) => {
+      const isLiveMode = btn.dataset.availMode === 'live';
+      btn.setAttribute('aria-pressed', String(isLiveMode ? Boolean(state.toggles.open_listings) : !state.toggles.open_listings));
+    });
+    const trayCount = countTrayFilters();
+    if (dom.filtersActiveBadge) {
+      dom.filtersActiveBadge.hidden = trayCount === 0;
+      dom.filtersActiveBadge.textContent = String(trayCount);
+    }
+    if (dom.filtersToggleBtn) {
+      dom.filtersToggleBtn.classList.toggle('has-active', trayCount > 0);
+    }
     dom.clearFiltersBtn.hidden = !hasActiveFilters() && !state.groupByNbhd;
   }
 
@@ -2044,6 +2133,7 @@
     }
 
     showAiStatus(sourceLabel, summary || filters.summary || 'Applied filters');
+    if (state.filtersOpen) setFiltersOpen(false);
   }
 
   async function runAiSearch() {
@@ -2258,9 +2348,29 @@
         const key = btn.dataset.filter;
         state.topRatedMode = false;
         state.toggles[key] = !state.toggles[key];
-        applyFiltersAndRender(true);
+        applyFiltersAndRender(true, key === 'open_listings');
       });
     });
+
+    document.querySelectorAll('.avail-seg-btn[data-avail-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const wantLive = btn.dataset.availMode === 'live';
+        if (Boolean(state.toggles.open_listings) === wantLive) return;
+        state.topRatedMode = false;
+        state.toggles.open_listings = wantLive;
+        applyFiltersAndRender(true, true);
+      });
+    });
+
+    if (dom.filtersToggleBtn) {
+      dom.filtersToggleBtn.addEventListener('click', () => setFiltersOpen(!state.filtersOpen));
+    }
+    if (dom.filtersDoneBtn) {
+      dom.filtersDoneBtn.addEventListener('click', () => setFiltersOpen(false));
+    }
+    if (dom.filtersBackdrop) {
+      dom.filtersBackdrop.addEventListener('click', () => setFiltersOpen(false));
+    }
 
     dom.clearFiltersBtn.addEventListener('click', resetAllFilters);
     dom.emptyResetBtn.addEventListener('click', resetAllFilters);
@@ -2338,6 +2448,12 @@
 
     document.addEventListener('keydown', (e) => {
       if (dom.drawerDialog.open) return;
+      if (e.key === 'Escape' && state.filtersOpen) {
+        e.preventDefault();
+        setFiltersOpen(false);
+        if (dom.filtersToggleBtn) dom.filtersToggleBtn.focus();
+        return;
+      }
       const tag = document.activeElement ? document.activeElement.tagName : '';
       if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
         e.preventDefault();
@@ -2355,6 +2471,7 @@
   // ---- Init ----
   function resolveInitialState() {
     let boro = 'mn';
+    state.viewMode = 'map';
     try {
       const params = new URLSearchParams(window.location.search);
       const b = (params.get('boro') || '').toLowerCase();
@@ -2369,7 +2486,10 @@
         const lmObj = LANDMARK_MAP.get(lm);
         if (b === '' && lmObj) boro = lmObj.boro;
       }
-      if ((params.get('view') || '').toLowerCase() === 'map') {
+      const v = (params.get('view') || '').toLowerCase();
+      if (v === 'list') {
+        state.viewMode = 'list';
+      } else if (v === 'map') {
         state.viewMode = 'map';
       }
     } catch (_) {}
@@ -2380,10 +2500,15 @@
     syncThemeButton();
     populateLandmarkSelect();
     bindEvents();
-    const initialBoro = resolveInitialState();
-    if (state.viewMode === 'map') {
-      setViewMode('map');
+    syncTopbarHeight();
+    if (typeof window.ResizeObserver === 'function' && dom.siteTopbar) {
+      const topbarRo = new ResizeObserver(() => syncTopbarHeight());
+      topbarRo.observe(dom.siteTopbar);
+    } else {
+      window.addEventListener('resize', syncTopbarHeight, { passive: true });
     }
+    const initialBoro = resolveInitialState();
+    setViewMode(state.viewMode);
     selectBorough(initialBoro, true);
   }
 

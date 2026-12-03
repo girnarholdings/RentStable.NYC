@@ -444,6 +444,14 @@
       }
     }
 
+    invalidateSize() {
+      if (!this.lmap || !this.visible) return;
+      this.lmap.invalidateSize({ animate: false, pan: false });
+      if (!this.isZoomAnimating) {
+        this.scheduleRender();
+      }
+    }
+
     setThemeChanged() {
       const next = this.isDark() ? 'dark' : 'light';
       if (next !== this.lastTheme) {
