@@ -1,13 +1,13 @@
 /* ==========================================================================
-   NYC Rent-Stabilized Livability Index — Client Application
-   Zero-dependency ES2024 · <5ms search/filter · 60fps virtualized scrolling
-   Contract: SCHEMA.md + src/models.rs
+   RentStable.NYC — Client Application (v0.3)
+   Zero-dependency ES2024 · <5ms search & landmark distance · 60fps virtualized
+   Contract: SCHEMA.md + src/models.rs (20-tuple BoroughRow + positive 0–10)
    ========================================================================== */
 
 'use strict';
 
 (() => {
-  // ---- Canonical Constants (matched to src/models.rs) ----
+  // ---- Canonical Constants ----
   const BOROUGHS = {
     mn: { code: 'mn', id: 1, name: 'Manhattan', shard: 'mn.json' },
     bk: { code: 'bk', id: 3, name: 'Brooklyn', shard: 'bk.json' },
@@ -18,27 +18,55 @@
   const BORO_ORDER = ['mn', 'bk', 'bx', 'qn', 'si'];
 
   const FLAGS = {
-    OPEN_C: 1 << 0,         // 1
-    HEAT: 1 << 1,           // 2
-    PESTS: 1 << 2,          // 4
-    BEDBUGS: 1 << 3,        // 8
-    MOLD_LEAD: 1 << 4,      // 16
-    STATUS_421A: 1 << 5,    // 32
-    STATUS_J51: 1 << 6,     // 64
-    MULTI_BLDG_LOT: 1 << 7, // 128
-    GARDEN_COMPLEX: 1 << 8,   // 256
-    HOTEL_SRO: 1 << 9,        // 512
+    OPEN_C: 1 << 0,            // 1
+    HEAT: 1 << 1,              // 2
+    PESTS: 1 << 2,             // 4
+    BEDBUGS: 1 << 3,           // 8
+    MOLD_LEAD: 1 << 4,         // 16
+    STATUS_421A: 1 << 5,       // 32
+    STATUS_J51: 1 << 6,        // 64
+    MULTI_BLDG_LOT: 1 << 7,    // 128
+    GARDEN_COMPLEX: 1 << 8,    // 256
+    HOTEL_SRO: 1 << 9,         // 512
     HAS_OPEN_LISTING: 1 << 10, // 1024
   };
 
-  // Consistent inline SVG icons (13px, 1.8px stroke — zero emoji)
-  const ICONS = {
-    heat: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c1 3 4 5 4 9a4 4 0 1 1-8 0c0-2 1-4 2-5.5C10.5 7 12 7 12 2z"/></svg>',
-    pest: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h8M9 6V4a3 3 0 0 1 6 0v2"/><rect x="7" y="6" width="10" height="13" rx="5"/><path d="M4 10h3M17 10h3M4 15h3M17 15h3"/></svg>',
-    crit: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
-    clean: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
-    chevron: '<svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+  const RENT_SOURCE = {
+    NONE: 0,
+    LIVE: 1,
+    LAST_SEEN: 2,
+    ZIP: 3,
   };
+
+  // Curated Famous NYC Landmarks (coordinates verified in WGS84)
+  const LANDMARKS = [
+    { id: 'penn_station', name: 'Penn Station', group: 'Manhattan Transit & Hubs', boro: 'mn', lat: 40.7506, lon: -73.9935 },
+    { id: 'port_authority', name: 'Port Authority', group: 'Manhattan Transit & Hubs', boro: 'mn', lat: 40.7569, lon: -73.9903 },
+    { id: 'grand_central', name: 'Grand Central', group: 'Manhattan Transit & Hubs', boro: 'mn', lat: 40.7527, lon: -73.9772 },
+    { id: 'times_square', name: 'Times Square', group: 'Manhattan Transit & Hubs', boro: 'mn', lat: 40.7580, lon: -73.9855 },
+    { id: 'union_square', name: 'Union Square', group: 'Manhattan Landmarks', boro: 'mn', lat: 40.7359, lon: -73.9911 },
+    { id: 'w4th_st', name: 'W 4th St / Wash. Sq.', group: 'Manhattan Landmarks', boro: 'mn', lat: 40.7323, lon: -74.0005 },
+    { id: 'wall_street', name: 'Wall Street', group: 'Manhattan Landmarks', boro: 'mn', lat: 40.7074, lon: -74.0113 },
+    { id: 'little_italy', name: 'Little Italy', group: 'Manhattan Landmarks', boro: 'mn', lat: 40.7191, lon: -73.9973 },
+    { id: 'central_park_south', name: 'Central Park South', group: 'Manhattan Landmarks', boro: 'mn', lat: 40.7654, lon: -73.9762 },
+    { id: 'columbia', name: 'Columbia Univ.', group: 'Manhattan Landmarks', boro: 'mn', lat: 40.8075, lon: -73.9626 },
+    { id: 'williamsburg', name: 'Williamsburg (Bedford)', group: 'Brooklyn', boro: 'bk', lat: 40.7173, lon: -73.9569 },
+    { id: 'downtown_bk', name: 'Downtown BK / Barclays', group: 'Brooklyn', boro: 'bk', lat: 40.6845, lon: -73.9775 },
+    { id: 'prospect_park', name: 'Prospect Park', group: 'Brooklyn', boro: 'bk', lat: 40.6602, lon: -73.9690 },
+    { id: 'astoria', name: 'Astoria', group: 'Queens', boro: 'qn', lat: 40.7644, lon: -73.9235 },
+    { id: 'lic_court_sq', name: 'LIC / Court Sq', group: 'Queens', boro: 'qn', lat: 40.7470, lon: -73.9455 },
+    { id: 'flushing', name: 'Flushing Main St', group: 'Queens', boro: 'qn', lat: 40.7596, lon: -73.8300 },
+    { id: 'yankee_stadium', name: 'Yankee Stadium', group: 'Bronx & Staten Island', boro: 'bx', lat: 40.8296, lon: -73.9262 },
+    { id: 'st_george_ferry', name: 'St. George Ferry', group: 'Bronx & Staten Island', boro: 'si', lat: 40.6437, lon: -74.0736 },
+  ];
+  const LANDMARK_MAP = new Map(LANDMARKS.map((l) => [l.id, l]));
+
+  // Fast equirectangular NYC projection (accurate <0.05% across NYC; <0.5ms over 51k rows)
+  const DEG_LAT_MI = 69.055;
+  const DEG_LON_MI = 52.326; // 69.055 * cos(40.73 deg)
+  const RING_CIRCUMFERENCE = 2 * Math.PI * 25; // r=25 -> 157.08
+
+  const CHEVRON_SVG = '<svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 
   // ---- Formatters (native Intl) ----
   const fmtInt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -57,6 +85,14 @@
     equity: 'Equity Residential',
     avalon: 'AvalonBay',
     glenwood: 'Glenwood',
+    stonehenge: 'Stonehenge',
+    rockrose: 'Rockrose',
+    durst: 'Durst',
+    lefrak: 'LeFrak',
+    silverstein: 'Silverstein',
+    bettina: 'Bettina Equities',
+    ogden: 'Ogden CAP',
+    stellar: 'Stellar Management',
   };
 
   function formatSourceLabel(raw) {
@@ -75,6 +111,27 @@
     const n = Number(beds);
     if (n === 0) return 'Studio';
     return Number.isInteger(n) ? `${n} BR` : `${n.toFixed(1)} BR`;
+  }
+
+  function formatRentRange(min, max) {
+    if (!min && !max) return '';
+    const lo = min || max;
+    const hi = max || min;
+    if (lo === hi) return fmtCurrency.format(lo);
+    return `${fmtCurrency.format(lo)}–${fmtCurrency.format(hi)}`;
+  }
+
+  function rentSourceMeta(codeOrStr) {
+    if (codeOrStr === RENT_SOURCE.LIVE || codeOrStr === 'live') {
+      return { tag: 'LIVE', label: 'Live Listing', cls: 'rent-src-live' };
+    }
+    if (codeOrStr === RENT_SOURCE.LAST_SEEN || codeOrStr === 'last_seen') {
+      return { tag: 'LAST', label: 'Last Seen', cls: 'rent-src-last' };
+    }
+    if (codeOrStr === RENT_SOURCE.ZIP || codeOrStr === 'zip_est') {
+      return { tag: 'ZIP', label: 'ZIP Est.', cls: 'rent-src-zip' };
+    }
+    return null;
   }
 
   function safeExternalUrl(url) {
@@ -97,7 +154,6 @@
     return folded.toString(16).padStart(2, '0');
   }
 
-  // ---- Utilities ----
   function escapeHtml(str) {
     if (str == null) return '';
     return String(str)
@@ -125,30 +181,59 @@
     }
   }
 
+  function healthTier(val) {
+    if (val >= 8.0) return { fill: 'fill-good', num: 'health-num-good' };
+    if (val >= 5.0) return { fill: 'fill-watch', num: 'health-num-watch' };
+    return { fill: 'fill-poor', num: 'health-num-poor' };
+  }
+
   function mobileQuery() {
     return window.matchMedia('(max-width: 767px)');
   }
 
   function getRowHeight() {
-    return mobileQuery().matches ? 108 : 60;
+    return mobileQuery().matches ? 118 : 58;
+  }
+
+  function cmpAscii(a, b) {
+    return a < b ? -1 : (a > b ? 1 : 0);
+  }
+
+  function calcLandmarkDistMi(lat, lon, lm) {
+    if (!lat || !lon || !lm) return Infinity;
+    const dLat = (lat - lm.lat) * DEG_LAT_MI;
+    const dLon = (lon - lm.lon) * DEG_LON_MI;
+    return Math.hypot(dLat, dLon);
+  }
+
+  function formatWalkDist(distMi) {
+    if (!Number.isFinite(distMi)) return '';
+    const walkMin = Math.max(1, Math.round(distMi * 20));
+    const miText = distMi < 0.1 ? '<0.1' : distMi.toFixed(2).replace(/0$/, '');
+    return `${miText} mi · ${walkMin}m walk`;
   }
 
   // ---- Application State ----
   const state = {
     meta: null,
-    boroughCache: new Map(),     // boroCode -> parsed Row[]
-    boroughInFlight: new Map(),  // boroCode -> Promise<Row[]>
-    detailCache: new Map(),      // 2-hex -> DetailShardMap
-    detailInFlight: new Map(),   // 2-hex -> Promise<DetailShardMap>
+    boroughCache: new Map(),
+    boroughInFlight: new Map(),
+    detailCache: new Map(),
+    detailInFlight: new Map(),
 
     activeBoro: 'mn',
     loadToken: 0,
-    sourcePool: [],              // active borough(s) sorted by sortBy
+    sourcePool: [],
     sourceSortedBy: null,
     filteredRows: [],
+    displayItems: [], // flat array of rows OR { type: 'group', ... } + { type: 'row', row }
     lastFilterMs: 0,
 
     query: '',
+    neighborhood: '',
+    landmarkId: '',
+    radiusMi: 0.5,
+    groupByNbhd: false,
     grades: new Set(),
     toggles: {
       open_listings: false,
@@ -160,6 +245,7 @@
       multi_bldg: false,
     },
     sortBy: 'score_desc',
+    sortBeforeLandmark: null,
     topRatedMode: false,
     savedBeforeTopRated: null,
 
@@ -185,13 +271,18 @@
     searchInput: document.getElementById('search-input'),
     searchHint: document.getElementById('search-hint'),
     searchClear: document.getElementById('search-clear'),
+    neighborhoodSelect: document.getElementById('neighborhood-select'),
+    landmarkSelect: document.getElementById('landmark-select'),
+    radiusField: document.getElementById('radius-field'),
+    radiusSelect: document.getElementById('radius-select'),
     sortSelect: document.getElementById('sort-select'),
+    sortOptDistance: document.getElementById('sort-opt-distance'),
+    groupNbhdBtn: document.getElementById('group-nbhd-btn'),
     clearFiltersBtn: document.getElementById('clear-filters-btn'),
     openListingsChipCount: document.getElementById('open-listings-chip-count'),
 
     almanacHeading: document.getElementById('almanac-heading'),
     almanacScopeBadge: document.getElementById('almanac-scope-badge'),
-    almanacTakeaway: document.getElementById('almanac-takeaway'),
     topRatedBtn: document.getElementById('top-rated-btn'),
     topRatedLabel: document.getElementById('top-rated-label'),
     statBuildings: document.getElementById('stat-buildings'),
@@ -215,12 +306,17 @@
 
     drawerDialog: document.getElementById('inspector-dialog'),
     drawerCloseBtn: document.getElementById('drawer-close-btn'),
-    drawerGradePill: document.getElementById('drawer-grade-pill'),
+    drawerGradeRing: document.getElementById('drawer-grade-ring'),
+    drawerRingArc: document.getElementById('drawer-ring-arc'),
     drawerGradeLetter: document.getElementById('drawer-grade-letter'),
     drawerGradeScore: document.getElementById('drawer-grade-score'),
     drawerTitle: document.getElementById('inspector-title'),
     drawerSubtitle: document.getElementById('drawer-subtitle'),
     drawerProgramBadges: document.getElementById('drawer-program-badges'),
+    drawerRentBar: document.getElementById('drawer-rent-bar'),
+    drawerRentValue: document.getElementById('drawer-rent-value'),
+    drawerRentSource: document.getElementById('drawer-rent-source'),
+    drawerRentLabel: document.getElementById('drawer-rent-label'),
     drawerCopyBbl: document.getElementById('drawer-copy-bbl'),
     drawerCopyBblLabel: document.getElementById('drawer-copy-bbl-label'),
     drawerHpdLink: document.getElementById('drawer-hpd-link'),
@@ -244,7 +340,7 @@
     tabCountBedbugs: document.getElementById('tab-count-bedbugs'),
   };
 
-  // ---- Theme Toggle ----
+  // ---- Theme ----
   function syncThemeButton() {
     const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     dom.themeToggle.setAttribute('aria-pressed', String(isDark));
@@ -255,18 +351,53 @@
     const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     const next = isDark ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', next);
-    try {
-      localStorage.setItem('nyc-rs-theme', next);
-    } catch (_) {}
+    try { localStorage.setItem('nyc-rs-theme', next); } catch (_) {}
     syncThemeButton();
+  }
+
+  // ---- Populate Landmark Selector ----
+  function populateLandmarkSelect() {
+    const groups = new Map();
+    for (const lm of LANDMARKS) {
+      if (!groups.has(lm.group)) groups.set(lm.group, []);
+      groups.get(lm.group).push(lm);
+    }
+    const parts = ['<option value="">Near Landmark…</option>'];
+    for (const [groupName, items] of groups.entries()) {
+      parts.push(`<optgroup label="${escapeHtml(groupName)}">`);
+      for (const lm of items) {
+        parts.push(`<option value="${escapeHtml(lm.id)}">${escapeHtml(lm.name)}</option>`);
+      }
+      parts.push('</optgroup>');
+    }
+    dom.landmarkSelect.innerHTML = parts.join('');
+  }
+
+  // ---- Populate Neighborhood Selector from Active Pool ----
+  function populateNeighborhoodSelect() {
+    const counts = new Map();
+    const pool = state.sourcePool;
+    for (let i = 0; i < pool.length; i++) {
+      const nb = pool[i].nbhd;
+      if (nb) counts.set(nb, (counts.get(nb) || 0) + 1);
+    }
+    const sorted = Array.from(counts.entries()).sort((a, b) => cmpAscii(a[0], b[0]));
+    const parts = ['<option value="">All Neighborhoods</option>'];
+    for (const [name, cnt] of sorted) {
+      parts.push(`<option value="${escapeHtml(name)}">${escapeHtml(name)} (${fmtInt.format(cnt)})</option>`);
+    }
+    dom.neighborhoodSelect.innerHTML = parts.join('');
+
+    if (state.neighborhood && !counts.has(state.neighborhood)) {
+      state.neighborhood = '';
+    }
+    dom.neighborhoodSelect.value = state.neighborhood;
   }
 
   // ---- Data Fetching & Caching ----
   async function fetchJson(url) {
     const resp = await fetch(url, { credentials: 'same-origin' });
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status} while loading ${url}`);
-    }
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} while loading ${url}`);
     return resp.json();
   }
 
@@ -281,6 +412,7 @@
   function hydrateBoroughShard(boroCode, shard) {
     const boroInfo = BOROUGHS[boroCode];
     const boroName = boroInfo ? boroInfo.name : boroCode.toUpperCase();
+    const nbhds = Array.isArray(shard.neighborhoods) ? shard.neighborhoods : [''];
     const rawRows = Array.isArray(shard.rows) ? shard.rows : [];
     const out = new Array(rawRows.length);
 
@@ -301,8 +433,18 @@
       const bedbugs = r[12] | 0;
       const lotBldgs = r[13] | 0;
 
-      // Precompute single lowercase search key once on load for <5ms search
-      const searchStr = (addr + ' ' + addr2 + ' ' + zip + ' ' + bbl).toLowerCase();
+      // v0.3 fields (graceful fallback if reading older 14-col shard)
+      const rentMin = (r.length > 14 ? (r[14] | 0) : 0);
+      const rentMax = (r.length > 15 ? (r[15] | 0) : 0);
+      const rentSrc = (r.length > 16 ? (r[16] | 0) : 0);
+      const nbhdIdx = (r.length > 17 ? (r[17] | 0) : 0);
+      const latE4 = (r.length > 18 ? (r[18] | 0) : 0);
+      const lonE4 = (r.length > 19 ? (r[19] | 0) : 0);
+
+      const nbhd = (nbhdIdx > 0 && nbhdIdx < nbhds.length) ? (nbhds[nbhdIdx] || '') : '';
+      const lat = latE4 !== 0 ? latE4 / 10000 : 0;
+      const lon = lonE4 !== 0 ? lonE4 / 10000 : 0;
+      const searchStr = (addr + ' ' + addr2 + ' ' + nbhd + ' ' + zip + ' ' + bbl).toLowerCase();
 
       out[i] = {
         id,
@@ -319,6 +461,13 @@
         pests,
         bedbugs,
         lotBldgs,
+        rentMin,
+        rentMax,
+        rentSrc,
+        nbhd,
+        lat,
+        lon,
+        distMi: Infinity,
         boro: boroCode,
         boroName,
         searchStr,
@@ -328,12 +477,8 @@
   }
 
   async function loadBoroughShard(boroCode) {
-    if (state.boroughCache.has(boroCode)) {
-      return state.boroughCache.get(boroCode);
-    }
-    if (state.boroughInFlight.has(boroCode)) {
-      return state.boroughInFlight.get(boroCode);
-    }
+    if (state.boroughCache.has(boroCode)) return state.boroughCache.get(boroCode);
+    if (state.boroughInFlight.has(boroCode)) return state.boroughInFlight.get(boroCode);
     const info = BOROUGHS[boroCode];
     const shardName = (state.meta && state.meta.boroughs && state.meta.boroughs[boroCode] && state.meta.boroughs[boroCode].shard)
       || (info ? info.shard : `${boroCode}.json`);
@@ -356,12 +501,9 @@
 
   async function loadDetailBucket(bbl) {
     const hex = detailBucketHex(bbl);
-    if (state.detailCache.has(hex)) {
-      return state.detailCache.get(hex);
-    }
-    if (state.detailInFlight.has(hex)) {
-      return state.detailInFlight.get(hex);
-    }
+    if (state.detailCache.has(hex)) return state.detailCache.get(hex);
+    if (state.detailInFlight.has(hex)) return state.detailInFlight.get(hex);
+
     const promise = fetchJson(`./data/details/${hex}.json`)
       .then((json) => {
         state.detailCache.set(hex, json);
@@ -377,15 +519,13 @@
     return promise;
   }
 
-  // ---- Meta / Header Counts ----
   function renderMetaCounts() {
     if (!state.meta) return;
     const totals = state.meta.totals || {};
-    const allCountEl = document.querySelector('[data-count-for="all"]');
-    if (allCountEl && typeof totals.buildings === 'number') {
-      allCountEl.textContent = fmtInt.format(totals.buildings);
+    const allEl = document.querySelector('[data-count-for="all"]');
+    if (allEl && typeof totals.buildings === 'number') {
+      allEl.textContent = fmtInt.format(totals.buildings);
     }
-
     for (const code of BORO_ORDER) {
       const b = state.meta.boroughs && state.meta.boroughs[code];
       const el = document.querySelector(`[data-count-for="${code}"]`);
@@ -393,24 +533,27 @@
         el.textContent = b && typeof b.buildings === 'number' ? fmtInt.format(b.buildings) : '0';
       }
     }
-
     const dhcrYear = state.meta.dhcr_year || 2025;
     const genDate = state.meta.generated_at ? formatIsoDate(state.meta.generated_at) : '';
-    dom.headerFreshness.textContent = genDate
-      ? `DHCR ${dhcrYear} · Updated ${genDate}`
-      : `DHCR ${dhcrYear} Index`;
+    dom.headerFreshness.textContent = genDate ? `DHCR ${dhcrYear} · ${genDate}` : `DHCR ${dhcrYear}`;
   }
 
-  // ---- Sorting (sorted once on source pool; filtering preserves sort order!) ----
-  function cmpAscii(a, b) {
-    return a < b ? -1 : (a > b ? 1 : 0);
-  }
-
-  function sortPool(rows, sortBy) {
+  // ---- Sorting ----
+  function sortRows(rows, sortBy) {
     const copy = rows.slice();
     switch (sortBy) {
       case 'score_asc':
         copy.sort((a, b) => (a.score - b.score) || (b.openC - a.openC) || (b.units - a.units) || cmpAscii(a.addr, b.addr));
+        break;
+      case 'rent_asc':
+        copy.sort((a, b) => {
+          const ra = a.rentMin > 0 ? a.rentMin : 999999;
+          const rb = b.rentMin > 0 ? b.rentMin : 999999;
+          return (ra - rb) || (b.score - a.score) || cmpAscii(a.addr, b.addr);
+        });
+        break;
+      case 'distance_asc':
+        copy.sort((a, b) => (a.distMi - b.distMi) || (b.score - a.score) || cmpAscii(a.addr, b.addr));
         break;
       case 'units_desc':
         copy.sort((a, b) => (b.units - a.units) || (b.score - a.score) || cmpAscii(a.addr, b.addr));
@@ -430,21 +573,62 @@
   }
 
   function ensureSourceSorted() {
+    if (state.sortBy === 'distance_asc') return;
     if (state.sourceSortedBy !== state.sortBy) {
-      state.sourcePool = sortPool(state.sourcePool, state.sortBy);
+      state.sourcePool = sortRows(state.sourcePool, state.sortBy);
       state.sourceSortedBy = state.sortBy;
     }
   }
 
-  // ---- Filtering (<5ms linear pass over pre-sorted sourcePool) ----
+  // ---- Filtering & Optional Neighborhood Grouping (<5ms) ----
   function hasActiveFilters() {
     if (state.query.trim() !== '') return true;
+    if (state.neighborhood !== '') return true;
+    if (state.landmarkId !== '') return true;
     if (state.grades.size > 0) return true;
     if (state.topRatedMode) return true;
-    for (const key in state.toggles) {
-      if (state.toggles[key]) return true;
+    for (const k in state.toggles) {
+      if (state.toggles[k]) return true;
     }
     return false;
+  }
+
+  function buildNeighborhoodGroups(rows) {
+    const byNbhd = new Map();
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const key = r.nbhd || `${r.boroName} (Other)`;
+      let bucket = byNbhd.get(key);
+      if (!bucket) {
+        bucket = [];
+        byNbhd.set(key, bucket);
+      }
+      bucket.push(r);
+    }
+
+    const keys = Array.from(byNbhd.keys()).sort((a, b) => cmpAscii(a, b));
+    const items = [];
+    for (let k = 0; k < keys.length; k++) {
+      const name = keys[k];
+      const list = byNbhd.get(name);
+      let openCnt = 0;
+      let sumScore = 0;
+      for (let j = 0; j < list.length; j++) {
+        sumScore += list[j].score;
+        if ((list[j].flags & FLAGS.HAS_OPEN_LISTING) !== 0) openCnt++;
+      }
+      items.push({
+        type: 'group',
+        name,
+        count: list.length,
+        avgScore: list.length > 0 ? sumScore / list.length : 0,
+        openCnt,
+      });
+      for (let j = 0; j < list.length; j++) {
+        items.push({ type: 'row', row: list[j] });
+      }
+    }
+    return items;
   }
 
   function applyFiltersAndRender(resetScroll = true) {
@@ -454,6 +638,13 @@
     const q = state.query.trim().toLowerCase();
     const tokens = q ? q.split(/\s+/) : null;
     const tokenLen = tokens ? tokens.length : 0;
+
+    const nbhdFilter = state.neighborhood;
+    const lm = state.landmarkId ? LANDMARK_MAP.get(state.landmarkId) : null;
+    const lmLat = lm ? lm.lat : 0;
+    const lmLon = lm ? lm.lon : 0;
+    const radMi = state.radiusMi;
+    const radSq = radMi * radMi;
 
     const grades = state.grades;
     const hasGrades = grades.size > 0;
@@ -472,10 +663,9 @@
     for (let i = 0; i < pool.length; i++) {
       const r = pool[i];
 
-      if (fTopRated) {
-        if (r.grade !== 'A' || r.openC > 0 || r.units < 6) continue;
-      }
+      if (fTopRated && (r.grade !== 'A' || r.openC > 0 || r.units < 6)) continue;
       if (fOpenListings && (r.flags & FLAGS.HAS_OPEN_LISTING) === 0) continue;
+      if (nbhdFilter && r.nbhd !== nbhdFilter) continue;
       if (hasGrades && !grades.has(r.grade)) continue;
       if (fNoHeat && ((r.flags & FLAGS.HEAT) !== 0 || r.heat > 0)) continue;
       if (fNoPests && ((r.flags & FLAGS.PESTS) !== 0 || r.pests > 0)) continue;
@@ -483,6 +673,17 @@
       if (f421a && (r.flags & FLAGS.STATUS_421A) === 0) continue;
       if (fJ51 && (r.flags & FLAGS.STATUS_J51) === 0) continue;
       if (fMulti && ((r.flags & FLAGS.MULTI_BLDG_LOT) === 0 && r.lotBldgs <= 1)) continue;
+
+      if (lm) {
+        if (r.lat === 0 || r.lon === 0) continue;
+        const dLat = (r.lat - lmLat) * DEG_LAT_MI;
+        const dLon = (r.lon - lmLon) * DEG_LON_MI;
+        const dSq = dLat * dLat + dLon * dLon;
+        if (dSq > radSq) continue;
+        r.distMi = Math.sqrt(dSq);
+      } else {
+        r.distMi = Infinity;
+      }
 
       if (tokens) {
         let matched = true;
@@ -499,36 +700,46 @@
       out.push(r);
     }
 
-    // Fallback if Top Rated had 0 buildings with units >= 6 (e.g. narrow search)
-    if (fTopRated && out.length === 0 && !tokens) {
+    if (fTopRated && out.length === 0 && !tokens && !lm && !nbhdFilter) {
       for (let i = 0; i < pool.length; i++) {
         const r = pool[i];
         if (r.grade === 'A' && r.openC === 0) out.push(r);
       }
     }
 
-    state.filteredRows = out;
+    const finalRows = (lm && state.sortBy === 'distance_asc')
+      ? sortRows(out, 'distance_asc')
+      : out;
+
+    state.filteredRows = finalRows;
+    state.displayItems = state.groupByNbhd
+      ? buildNeighborhoodGroups(finalRows)
+      : finalRows;
     state.lastFilterMs = performance.now() - t0;
     state.renderVersion++;
 
-    syncFilterControlsUI();
-    renderAlmanacStrip();
+    syncControlsUI();
+    renderLedgerStrip();
     renderResultsTable(resetScroll);
   }
 
-  // ---- Borough Loading & Switching ----
-  async function selectBorough(boroCode) {
+  // ---- Borough Selection ----
+  async function selectBorough(boroCode, preserveFilters = true) {
     const token = ++state.loadToken;
     state.activeBoro = boroCode;
-    updateBoroughPillsUI();
+    updateBoroughTabsUI();
 
-    const isAlreadyCached = boroCode === 'all'
+    if (!preserveFilters) {
+      state.neighborhood = '';
+    }
+
+    const isCached = boroCode === 'all'
       ? BORO_ORDER.every((c) => state.boroughCache.has(c))
       : state.boroughCache.has(boroCode);
 
-    if (!isAlreadyCached) {
+    if (!isCached) {
       showTableState('loading');
-      updateAlmanacLoadingHeader();
+      dom.almanacHeading.textContent = getActiveBoroughDisplayName();
     }
 
     try {
@@ -540,9 +751,9 @@
         let totalLen = 0;
         for (const a of arrays) totalLen += a.length;
         combined = new Array(totalLen);
-        let offset = 0;
+        let off = 0;
         for (const a of arrays) {
-          for (let i = 0; i < a.length; i++) combined[offset++] = a[i];
+          for (let i = 0; i < a.length; i++) combined[off++] = a[i];
         }
       } else {
         const rows = await loadBoroughShard(boroCode);
@@ -552,12 +763,11 @@
 
       state.sourcePool = combined;
       state.sourceSortedBy = null;
+      populateNeighborhoodSelect();
       applyFiltersAndRender(true);
     } catch (err) {
       if (token !== state.loadToken) return;
-      dom.errorMessage.textContent = err && err.message
-        ? err.message
-        : 'Unable to load rent-stabilized building data.';
+      dom.errorMessage.textContent = err && err.message ? err.message : 'Unable to load borough shard.';
       showTableState('error');
     }
   }
@@ -567,21 +777,13 @@
     return (BOROUGHS[state.activeBoro] && BOROUGHS[state.activeBoro].name) || state.activeBoro;
   }
 
-  function updateBoroughPillsUI() {
-    const pills = dom.boroughPills.querySelectorAll('.boro-pill');
-    for (const pill of pills) {
-      pill.setAttribute('aria-pressed', String(pill.dataset.boro === state.activeBoro));
-    }
+  function updateBoroughTabsUI() {
+    dom.boroughPills.querySelectorAll('.boro-tab').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.boro === state.activeBoro));
+    });
   }
 
-  function updateAlmanacLoadingHeader() {
-    const name = getActiveBoroughDisplayName();
-    dom.almanacHeading.textContent = `${name} Almanac`;
-    dom.topRatedLabel.textContent = `Top Rated in ${name}`;
-    dom.almanacTakeaway.textContent = `Loading ${name} rent-stabilized building records…`;
-  }
-
-  // ---- Almanac Strip Rendering (3-Beat Story) ----
+  // ---- Single-Band Ledger Strip ----
   function computeStatsFromRows(rows) {
     const n = rows.length;
     const grades = { a: 0, b: 0, c: 0, d: 0, f: 0 };
@@ -610,24 +812,24 @@
       median = (n & 1) ? scores[mid] : (scores[mid - 1] + scores[mid]) / 2;
     }
 
-    return {
-      buildings: n,
-      estimated_units: units,
-      median_score: median,
-      open_c_total: openC,
-      grades,
-    };
+    return { buildings: n, estimated_units: units, median_score: median, open_c_total: openC, grades };
   }
 
-  function renderAlmanacStrip() {
-    const name = getActiveBoroughDisplayName();
+  function renderLedgerStrip() {
+    const boroName = getActiveBoroughDisplayName();
     const filtered = hasActiveFilters();
+    const lm = state.landmarkId ? LANDMARK_MAP.get(state.landmarkId) : null;
 
-    dom.almanacHeading.textContent = `${name} Almanac`;
-    dom.topRatedLabel.textContent = state.topRatedMode
-      ? `Showing Top Rated in ${name}`
-      : `Top Rated in ${name}`;
+    if (lm) {
+      dom.almanacHeading.textContent = `Near ${lm.name} (${state.radiusMi} mi)`;
+    } else if (state.neighborhood) {
+      dom.almanacHeading.textContent = `${state.neighborhood}`;
+    } else {
+      dom.almanacHeading.textContent = boroName;
+    }
+
     dom.topRatedBtn.setAttribute('aria-pressed', String(state.topRatedMode));
+    dom.topRatedLabel.textContent = state.topRatedMode ? 'Top Rated: On' : 'Top Rated';
     dom.almanacScopeBadge.hidden = !filtered;
 
     let stats;
@@ -636,54 +838,26 @@
         ? state.meta.totals
         : (state.meta.boroughs && state.meta.boroughs[state.activeBoro]);
     }
-    if (!stats) {
-      stats = computeStatsFromRows(state.filteredRows);
-    }
+    if (!stats) stats = computeStatsFromRows(state.filteredRows);
 
     const total = stats.buildings || 0;
     const g = stats.grades || { a: 0, b: 0, c: 0, d: 0, f: 0 };
 
-    // Live count of buildings with open listings in active borough scope
+    // Live count of buildings with open listings in active borough
     if (dom.openListingsChipCount) {
-      const metaScope = state.meta
-        ? (state.activeBoro === 'all' ? state.meta.totals : (state.meta.boroughs && state.meta.boroughs[state.activeBoro]))
-        : null;
       let openCount = 0;
-      if (state.sourcePool.length > 0) {
-        for (let i = 0; i < state.sourcePool.length; i++) {
-          if ((state.sourcePool[i].flags & FLAGS.HAS_OPEN_LISTING) !== 0) openCount++;
-        }
-      } else if (metaScope && typeof metaScope.buildings_with_listings === 'number') {
-        openCount = metaScope.buildings_with_listings;
+      for (let i = 0; i < state.sourcePool.length; i++) {
+        if ((state.sourcePool[i].flags & FLAGS.HAS_OPEN_LISTING) !== 0) openCount++;
       }
       dom.openListingsChipCount.textContent = fmtInt.format(openCount);
     }
 
     dom.statBuildings.textContent = fmtInt.format(total);
     dom.statUnits.textContent = fmtInt.format(stats.estimated_units || 0);
-    dom.statMedian.textContent = total > 0 ? `${fmtScore.format(stats.median_score || 0)} / 100` : '–';
+    dom.statMedian.textContent = total > 0 ? `${fmtScore.format(stats.median_score || 0)}` : '–';
     dom.statClassC.textContent = fmtInt.format(stats.open_c_total || 0);
 
-    // 3-Beat Plain-English Takeaway
-    if (total === 0) {
-      dom.almanacTakeaway.textContent = `No buildings in ${name} match your active filters. Reset filters or broaden your search to explore the full roster.`;
-    } else if (state.topRatedMode) {
-      dom.almanacTakeaway.textContent = `${fmtInt.format(total)} highest-rated Grade A buildings in ${name} with zero open Class C hazards — click any row to inspect unit and filing history.`;
-    } else {
-      const abPct = Math.round(((g.a + g.b) / total) * 100);
-      const dfPct = Math.round(((g.d + g.f) / total) * 100);
-      const scopePhrase = filtered ? 'Matching buildings in ' : '';
-      dom.almanacTakeaway.textContent = `${scopePhrase}${name}: ${abPct}% earn A or B livability grades, while ${dfPct}% show elevated hazard or misery patterns (D/F). Click any grade segment or building row to inspect.`;
-    }
-
-    // Directly Labeled A–F Distribution Bar
-    const gradeKeys = [
-      ['A', g.a || 0],
-      ['B', g.b || 0],
-      ['C', g.c || 0],
-      ['D', g.d || 0],
-      ['F', g.f || 0],
-    ];
+    const gradeKeys = [['A', g.a || 0], ['B', g.b || 0], ['C', g.c || 0], ['D', g.d || 0], ['F', g.f || 0]];
     const hasGradeFilter = state.grades.size > 0;
 
     for (const [letter, count] of gradeKeys) {
@@ -696,38 +870,33 @@
         seg.classList.toggle('is-dimmed', hasGradeFilter && !state.grades.has(letter));
         seg.setAttribute('aria-label', `Grade ${letter}: ${fmtInt.format(count)} buildings (${pctRound}%). Activate to filter.`);
         const lbl = seg.querySelector('.dist-seg-label');
-        if (lbl) {
-          lbl.textContent = pct >= 9 ? `${letter} ${pctRound}%` : (pct >= 4 ? letter : '');
-        }
+        if (lbl) lbl.textContent = pct >= 10 ? `${letter} ${pctRound}%` : (pct >= 4 ? letter : '');
       }
-
-      const legendItem = dom.gradeDistLegend.querySelector(`[data-legend-grade="${letter}"] strong`);
-      if (legendItem) {
-        legendItem.textContent = `${pctRound}% (${fmtInt.format(count)})`;
-      }
+      const legendEl = dom.gradeDistLegend.querySelector(`[data-legend-grade="${letter}"] strong`);
+      if (legendEl) legendEl.textContent = `${pctRound}%`;
     }
   }
 
-  // ---- Filter Controls UI Sync ----
-  function syncFilterControlsUI() {
-    const q = state.query;
-    dom.searchClear.hidden = q.length === 0;
-    dom.searchHint.hidden = q.length > 0;
+  function syncControlsUI() {
+    dom.searchClear.hidden = state.query.length === 0;
+    dom.searchHint.hidden = state.query.length > 0;
+    dom.radiusField.hidden = !state.landmarkId;
+    dom.sortOptDistance.hidden = !state.landmarkId;
+    dom.landmarkSelect.value = state.landmarkId;
+    dom.radiusSelect.value = String(state.radiusMi);
+    dom.neighborhoodSelect.value = state.neighborhood;
+    dom.sortSelect.value = state.sortBy;
+    dom.groupNbhdBtn.setAttribute('aria-pressed', String(state.groupByNbhd));
 
-    document.querySelectorAll('.chip[data-grade]').forEach((btn) => {
+    document.querySelectorAll('.toggle-btn[data-grade]').forEach((btn) => {
       btn.setAttribute('aria-pressed', String(state.grades.has(btn.dataset.grade)));
     });
-
-    document.querySelectorAll('.chip[data-filter]').forEach((btn) => {
-      const key = btn.dataset.filter;
-      btn.setAttribute('aria-pressed', String(Boolean(state.toggles[key])));
+    document.querySelectorAll('.toggle-btn[data-filter]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(Boolean(state.toggles[btn.dataset.filter])));
     });
-
-    dom.sortSelect.value = state.sortBy;
-    dom.clearFiltersBtn.hidden = !hasActiveFilters();
+    dom.clearFiltersBtn.hidden = !hasActiveFilters() && !state.groupByNbhd;
   }
 
-  // ---- Table State Visibility ----
   function showTableState(mode) {
     dom.stateLoading.hidden = mode !== 'loading';
     dom.stateEmpty.hidden = mode !== 'empty';
@@ -735,77 +904,67 @@
     dom.tableViewport.hidden = mode !== 'rows';
   }
 
-  // ---- 60fps Virtualized Table Renderer ----
+  // ---- 60fps Virtualized Ledger Renderer ----
   function renderResultsTable(resetScroll) {
     const totalPool = state.sourcePool.length;
     const count = state.filteredRows.length;
     const ms = state.lastFilterMs < 0.1 ? '<0.1' : state.lastFilterMs.toFixed(1);
 
-    dom.resultsMeta.textContent = `${fmtInt.format(count)} of ${fmtInt.format(totalPool)} buildings · ${ms} ms`;
+    dom.resultsMeta.textContent = `${fmtInt.format(count)} of ${fmtInt.format(totalPool)} · ${ms} ms`;
 
     if (count === 0) {
-      dom.emptyReason.textContent = state.query.trim()
-        ? `No rent-stabilized buildings in ${getActiveBoroughDisplayName()} matched "${state.query.trim()}". Try All NYC or clear active filters.`
-        : `No buildings in ${getActiveBoroughDisplayName()} match this combination of filters.`;
+      const lm = state.landmarkId ? LANDMARK_MAP.get(state.landmarkId) : null;
+      if (lm) {
+        dom.emptyReason.textContent = `No matching rent-stabilized buildings within ${state.radiusMi} mi of ${lm.name}. Try expanding the radius to 1.0 mi or resetting filters.`;
+      } else if (state.query.trim()) {
+        dom.emptyReason.textContent = `No buildings in ${getActiveBoroughDisplayName()} matched "${state.query.trim()}".`;
+      } else {
+        dom.emptyReason.textContent = `No buildings in ${getActiveBoroughDisplayName()} match these active filters.`;
+      }
       showTableState('empty');
       return;
     }
 
     showTableState('rows');
     const rowH = getRowHeight();
-    dom.tableSpacer.style.height = `${count * rowH}px`;
-
-    if (resetScroll) {
-      dom.tableViewport.scrollTop = 0;
-    }
+    dom.tableSpacer.style.height = `${state.displayItems.length * rowH}px`;
+    if (resetScroll) dom.tableViewport.scrollTop = 0;
 
     state.lastRangeKey = '';
     paintVisibleRows();
   }
 
-  function renderSignalPills(r) {
-    let html = '';
-    if (r.openC > 0) {
-      html += `<span class="sig-pill sig-crit" title="${r.openC} open Class C immediately hazardous violations">${ICONS.crit}<span>${r.openC} C</span></span>`;
-    }
-    if (r.heat > 0) {
-      html += `<span class="sig-pill sig-heat" title="${r.heat} recent heat/hot-water complaints">${ICONS.heat}<span>${r.heat} Heat</span></span>`;
-    }
-    if (r.pests > 0) {
-      html += `<span class="sig-pill sig-pest" title="${r.pests} recent rat/mice/pest complaints">${ICONS.pest}<span>${r.pests} Pests</span></span>`;
-    }
-    if (r.bedbugs > 0) {
-      html += `<span class="sig-pill sig-bug" title="${r.bedbugs} bedbug-infested units reported"><span>${r.bedbugs} Bedbug</span></span>`;
-    }
-    if (!html) {
-      html = `<span class="sig-pill sig-clean">${ICONS.clean}<span>No major signals</span></span>`;
-    }
-    return html;
+  function renderSignalTokens(r) {
+    const parts = [];
+    if (r.openC > 0) parts.push(`<span class="sig-tok-crit" title="${r.openC} open Class C hazards">${r.openC} C</span>`);
+    if (r.heat > 0) parts.push(`<span class="sig-tok-heat" title="${r.heat} recent heat/hot-water complaints">${r.heat} Heat</span>`);
+    if (r.pests > 0) parts.push(`<span class="sig-tok-pest" title="${r.pests} recent pest complaints">${r.pests} Pest</span>`);
+    if (r.bedbugs > 0) parts.push(`<span class="sig-tok-bug" title="${r.bedbugs} bedbug-infested units">${r.bedbugs} Bug</span>`);
+    if (parts.length === 0) return '<span class="sig-tok-clean">Clean</span>';
+    return parts.join('<span aria-hidden="true">·</span>');
   }
 
-  function renderProgramPills(flags) {
-    let html = '';
-    if (flags & FLAGS.STATUS_421A) {
-      html += '<span class="prog-pill is-program">421-a</span>';
+  function renderRentCell(r) {
+    const rangeStr = formatRentRange(r.rentMin, r.rentMax);
+    const meta = rentSourceMeta(r.rentSrc);
+    if (!rangeStr || !meta) {
+      return '<span class="rent-range rent-range-empty">—</span>';
     }
-    if (flags & FLAGS.STATUS_J51) {
-      html += '<span class="prog-pill is-program">J-51</span>';
-    }
-    if (!html) {
-      if (flags & FLAGS.GARDEN_COMPLEX) {
-        html = '<span class="prog-pill">Garden</span>';
-      } else if (flags & FLAGS.HOTEL_SRO) {
-        html = '<span class="prog-pill">SRO/Hotel</span>';
-      } else {
-        html = '<span class="prog-pill">Stabilized</span>';
-      }
-    }
-    return html;
+    return `<span class="rent-range">${escapeHtml(rangeStr)}</span><span class="rent-src-tag ${meta.cls}">${meta.tag}</span>`;
+  }
+
+  function buildAddressSubline(r) {
+    const parts = [`BBL ${r.bbl}`];
+    if (r.flags & FLAGS.STATUS_421A) parts.push('421-a');
+    if (r.flags & FLAGS.STATUS_J51) parts.push('J-51');
+    if (r.flags & FLAGS.HOTEL_SRO) parts.push('SRO');
+    if (r.addr2) parts.push(r.addr2);
+    return parts.join(' · ');
   }
 
   function paintVisibleRows() {
-    const rows = state.filteredRows;
-    const total = rows.length;
+    const items = state.displayItems;
+    const total = items.length;
     if (total === 0) return;
 
     const rowH = getRowHeight();
@@ -816,36 +975,54 @@
     const start = Math.max(0, Math.floor(scrollTop / rowH) - overscan);
     const end = Math.min(total, Math.ceil((scrollTop + viewportH) / rowH) + overscan);
     const rangeKey = `${start}:${end}:${rowH}:${state.selectedId || ''}:${state.renderVersion}`;
-
     if (rangeKey === state.lastRangeKey) return;
     state.lastRangeKey = rangeKey;
 
+    const hasLandmark = Boolean(state.landmarkId);
+    const grouped = state.groupByNbhd;
     const chunks = [];
+
     for (let i = start; i < end; i++) {
-      const r = rows[i];
+      const item = items[i];
       const y = i * rowH;
+
+      if (grouped && item.type === 'group') {
+        const openMeta = item.openCnt > 0 ? ` · ${fmtInt.format(item.openCnt)} open` : '';
+        chunks.push(
+          `<button type="button" class="group-divider-row" role="listitem" data-filter-nbhd="${escapeHtml(item.name)}" style="transform:translateY(${y}px)">` +
+            `<span class="group-divider-name">${escapeHtml(item.name)}</span>` +
+            `<span class="group-divider-meta tabular">${fmtInt.format(item.count)} buildings · Avg ${fmtScore.format(item.avgScore)}${openMeta}</span>` +
+          `</button>`
+        );
+        continue;
+      }
+
+      const r = grouped ? item.row : item;
       const gCls = gradeClass(r.grade);
       const selCls = r.id === state.selectedId ? ' is-selected' : '';
-      const multiBadge = r.lotBldgs > 1
-        ? `<span class="multi-pill" title="Tax lot has ${r.lotBldgs} rent-stabilized buildings">${r.lotBldgs} bldgs</span>`
-        : '';
       const openBadge = (r.flags & FLAGS.HAS_OPEN_LISTING) !== 0
-        ? '<span class="open-badge" title="Active open apartment listing or housing lottery">Open</span>'
+        ? '<span class="open-badge" title="Active open apartment listing">Open</span>'
         : '';
-      const unitsText = r.units > 0 ? fmtInt.format(r.units) : '–';
-      const zipText = r.zip || '—';
+      const multiTag = r.lotBldgs > 1
+        ? `<span class="multi-tag" title="${r.lotBldgs} rent-stabilized buildings on tax lot">${r.lotBldgs} bldgs</span>`
+        : '';
+      const unitsText = r.units > 0 ? fmtInt.format(r.units) : '—';
+      const locPrimary = r.nbhd || r.boroName;
+      const locSecond = hasLandmark && Number.isFinite(r.distMi)
+        ? `<span class="loc-distance">${escapeHtml(formatWalkDist(r.distMi))}</span>`
+        : `<span class="loc-secondary">${escapeHtml(r.boroName)} · ${escapeHtml(r.zip || '—')}</span>`;
 
       chunks.push(
         `<button type="button" class="bldg-row${selCls}" role="listitem" data-id="${escapeHtml(r.id)}" data-bbl="${escapeHtml(r.bbl)}" style="transform:translateY(${y}px)">` +
-          `<div class="col-grade"><span class="grade-badge ${gCls}"><span>${escapeHtml(r.grade)}</span><span class="grade-score-num">${fmtScore.format(r.score)}</span></span></div>` +
+          `<div class="col-grade"><span class="grade-cell"><span class="grade-square ${gCls}">${escapeHtml(r.grade)}</span><span class="grade-score-num">${fmtScore.format(r.score)}</span></span></div>` +
           `<div class="cell-address">` +
-            `<div class="addr-line"><span class="addr-primary">${escapeHtml(r.addr)}</span>${openBadge}${multiBadge}</div>` +
-            `<span class="addr-bbl">BBL ${escapeHtml(r.bbl)}${r.addr2 ? ' · ' + escapeHtml(r.addr2) : ''}</span>` +
+            `<div class="addr-line"><span class="addr-primary">${escapeHtml(r.addr)}</span>${openBadge}${multiTag}</div>` +
+            `<span class="addr-sub">${escapeHtml(buildAddressSubline(r))}</span>` +
           `</div>` +
-          `<div class="cell-boro"><span class="boro-label">${escapeHtml(r.boroName)}</span><span class="zip-label">${escapeHtml(zipText)}</span></div>` +
+          `<div class="cell-location"><span class="loc-primary">${escapeHtml(locPrimary)}</span>${locSecond}</div>` +
           `<div class="cell-units">${unitsText}</div>` +
-          `<div class="cell-signals">${renderSignalPills(r)}</div>` +
-          `<div class="cell-status">${renderProgramPills(r.flags)}</div>` +
+          `<div class="cell-rent">${renderRentCell(r)}</div>` +
+          `<div class="cell-signals">${renderSignalTokens(r)}</div>` +
         `</button>`
       );
     }
@@ -861,7 +1038,7 @@
     });
   }
 
-  // ---- Building & Unit Hierarchy Inspector Drawer ----
+  // ---- Building & Unit Inspector Drawer ----
   function findRowInPool(bldgId) {
     for (let i = 0; i < state.filteredRows.length; i++) {
       if (state.filteredRows[i].id === bldgId) return state.filteredRows[i];
@@ -883,32 +1060,32 @@
 
     paintVisibleRows();
 
-    // Populate immediate optimistic header from row
     if (row) {
       populateDrawerHeader({
         addr: row.addr,
         grade: row.grade,
         score: row.score,
+        nbhd: row.nbhd,
         boroName: row.boroName,
         zip: row.zip,
         bbl: row.bbl,
         flags: row.flags,
         hpdUrl: 'https://hpdonline.nyc.gov/hpdonline/provide-address',
       });
+      renderDrawerRent(
+        row.rentSrc ? { min: row.rentMin, max: row.rentMax, source: row.rentSrc, label: '' } : null
+      );
     }
 
     dom.drawerLoading.hidden = false;
     dom.drawerError.hidden = true;
     dom.drawerContent.hidden = true;
 
-    if (!dom.drawerDialog.open) {
-      dom.drawerDialog.showModal();
-    }
+    if (!dom.drawerDialog.open) dom.drawerDialog.showModal();
 
     try {
       const bucket = await loadDetailBucket(bbl);
       if (token !== state.drawer.loadToken) return;
-
       const lotDetail = bucket && bucket[bbl];
       if (!lotDetail || !Array.isArray(lotDetail.buildings) || lotDetail.buildings.length === 0) {
         throw new Error(`No detailed HPD record found for tax lot ${bbl}.`);
@@ -924,53 +1101,58 @@
       dom.drawerLoading.hidden = true;
       dom.drawerContent.hidden = true;
       dom.drawerError.hidden = false;
-      dom.drawerErrorMsg.textContent = err && err.message
-        ? err.message
-        : 'Unable to load detailed building records.';
+      dom.drawerErrorMsg.textContent = err && err.message ? err.message : 'Unable to load detailed building records.';
     }
   }
 
-  function populateDrawerHeader({ addr, grade, score, boroName, zip, bbl, flags, hpdUrl, statuses }) {
-    dom.drawerGradePill.className = `drawer-grade-badge ${gradeClass(grade)}`;
+  function populateDrawerHeader({ addr, grade, score, nbhd, boroName, zip, bbl, flags, hpdUrl, distText }) {
+    const pct = Math.max(0, Math.min(100, Number(score) || 0)) / 100;
+    dom.drawerGradeRing.className = `grade-ring ${gradeClass(grade)}`;
+    dom.drawerRingArc.setAttribute('stroke-dashoffset', (RING_CIRCUMFERENCE * (1 - pct)).toFixed(2));
     dom.drawerGradeLetter.textContent = grade;
     dom.drawerGradeScore.textContent = fmtScore.format(score);
     dom.drawerTitle.textContent = addr || `Tax Lot ${bbl}`;
-    dom.drawerSubtitle.textContent = `${boroName} · ZIP ${zip || '—'} · BBL ${bbl}`;
-    dom.drawerHpdLink.href = hpdUrl || 'https://hpdonline.nyc.gov/hpdonline/provide-address';
+
+    const subParts = [];
+    if (nbhd) subParts.push(nbhd);
+    subParts.push(boroName);
+    if (zip) subParts.push(zip);
+    subParts.push(`BBL ${bbl}`);
+    dom.drawerSubtitle.textContent = subParts.join(' · ');
+
+    dom.drawerHpdLink.href = safeExternalUrl(hpdUrl || 'https://hpdonline.nyc.gov/hpdonline/provide-address');
     dom.drawerCopyBblLabel.textContent = 'Copy BBL';
 
-    const badges = [];
-    if (flags & FLAGS.STATUS_421A) badges.push('<span class="prog-pill is-program">421-a</span>');
-    if (flags & FLAGS.STATUS_J51) badges.push('<span class="prog-pill is-program">J-51</span>');
-    if (flags & FLAGS.MULTI_BLDG_LOT) badges.push('<span class="prog-pill">Multi-Building Lot</span>');
-    if (flags & FLAGS.GARDEN_COMPLEX) badges.push('<span class="prog-pill">Garden Complex</span>');
-    if (flags & FLAGS.HOTEL_SRO) badges.push('<span class="prog-pill">Hotel / SRO</span>');
-    if (badges.length === 0) {
-      const label = (statuses && statuses[0]) ? statuses[0] : 'Rent Stabilized';
-      badges.push(`<span class="prog-pill">${escapeHtml(label)}</span>`);
-    }
-    dom.drawerProgramBadges.innerHTML = badges.join('');
+    const tags = [];
+    if (distText) tags.push(`<span class="meta-tag is-accent">${escapeHtml(distText)}</span>`);
+    if (flags & FLAGS.STATUS_421A) tags.push('<span class="meta-tag is-accent">421-a</span>');
+    if (flags & FLAGS.STATUS_J51) tags.push('<span class="meta-tag is-accent">J-51</span>');
+    if (flags & FLAGS.MULTI_BLDG_LOT) tags.push('<span class="meta-tag">Multi-Building Lot</span>');
+    if (flags & FLAGS.GARDEN_COMPLEX) tags.push('<span class="meta-tag">Garden Complex</span>');
+    if (flags & FLAGS.HOTEL_SRO) tags.push('<span class="meta-tag">Hotel / SRO</span>');
+    dom.drawerProgramBadges.innerHTML = tags.join('');
   }
 
-  function buildVerdict(bldg) {
-    const c = bldg.counts || {};
-    const parts = [];
-    if (c.open_c > 0) parts.push(`${c.open_c} open Class C hazard${c.open_c === 1 ? '' : 's'}`);
-    if (c.heat_recent > 0) parts.push(`${c.heat_recent} recent heat/hot-water complaint${c.heat_recent === 1 ? '' : 's'}`);
-    if (c.pests_recent > 0 || c.mold_recent > 0) {
-      const pm = (c.pests_recent || 0) + (c.mold_recent || 0);
-      parts.push(`${pm} pest/mold filing${pm === 1 ? '' : 's'}`);
+  function renderDrawerRent(est) {
+    if (!est || (!est.min && !est.max)) {
+      dom.drawerRentBar.hidden = true;
+      return;
     }
-    if (c.bedbug_infested_units > 0) {
-      parts.push(`${c.bedbug_infested_units} bedbug-infested unit${c.bedbug_infested_units === 1 ? '' : 's'}`);
+    const meta = rentSourceMeta(est.source);
+    const rangeStr = formatRentRange(est.min, est.max);
+    if (!rangeStr) {
+      dom.drawerRentBar.hidden = true;
+      return;
     }
-
-    if (parts.length === 0) {
-      return `Grade ${bldg.grade} (${fmtScore.format(bldg.score)}/100): Clean recent HPD record with zero open Class C hazards, heat outages, or pest spikes across ${bldg.units > 0 ? fmtInt.format(bldg.units) + ' registered units' : 'this building'}.`;
+    dom.drawerRentBar.hidden = false;
+    dom.drawerRentValue.textContent = `${rangeStr}/mo`;
+    if (meta) {
+      dom.drawerRentSource.textContent = meta.label;
+      dom.drawerRentSource.className = `rent-src-tag ${meta.cls}`;
+    } else {
+      dom.drawerRentSource.textContent = '';
     }
-
-    const totalDeducted = Math.max(0, 100 - bldg.score);
-    return `Grade ${bldg.grade} (${fmtScore.format(bldg.score)}/100, −${fmtScore.format(totalDeducted)} pts): Driven by ${parts.join(', ')}.`;
+    dom.drawerRentLabel.textContent = est.label ? `· ${est.label}` : '';
   }
 
   function renderDrawerListings(bldg) {
@@ -982,9 +1164,9 @@
     }
 
     dom.drawerListingsSection.hidden = false;
-    dom.drawerListingsMeta.textContent = `${fmtInt.format(listings.length)} active listing${listings.length === 1 ? '' : 's'}`;
+    dom.drawerListingsMeta.textContent = `${fmtInt.format(listings.length)} active`;
 
-    const renderCard = (item) => {
+    const renderRow = (item) => {
       const sourceLabel = formatSourceLabel(item.source);
       const isLottery = (item.kind || '').toLowerCase() === 'lottery';
       const kindLabel = isLottery ? 'Lottery' : 'Rental';
@@ -998,28 +1180,21 @@
       }
       const headline = headlineParts.length > 0
         ? headlineParts.join(' · ')
-        : (isLottery ? 'Housing Connect Affordable Lottery' : 'Available Apartment');
+        : (isLottery ? 'Housing Connect Lottery' : 'Available Unit');
 
-      const summaryHtml = item.summary
-        ? `<p class="listing-summary">${escapeHtml(item.summary)}</p>`
-        : '';
-      const deadlineHtml = item.deadline
-        ? `<span class="listing-deadline">Deadline: ${escapeHtml(formatIsoDate(item.deadline))}</span>`
-        : '';
+      const summaryHtml = item.summary ? `<p class="listing-summary">${escapeHtml(item.summary)}</p>` : '';
+      const deadlineHtml = item.deadline ? `<span class="listing-deadline">Apply by ${escapeHtml(formatIsoDate(item.deadline))}</span>` : '';
       const href = safeExternalUrl(item.url);
 
       return (
-        `<article class="listing-card">` +
+        `<article class="listing-row">` +
           `<div class="listing-main">` +
-            `<div class="listing-badges">` +
-              `<span class="listing-source-pill">${escapeHtml(sourceLabel)}</span>` +
-              `<span class="listing-kind-pill">${escapeHtml(kindLabel)}</span>` +
-            `</div>` +
+            `<div class="listing-meta-line"><span>${escapeHtml(sourceLabel)}</span><span>·</span><span>${escapeHtml(kindLabel)}</span></div>` +
             `<div class="listing-headline">${escapeHtml(headline)}</div>` +
             summaryHtml +
             deadlineHtml +
           `</div>` +
-          `<a class="primary-btn listing-cta" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">` +
+          `<a class="primary-btn" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">` +
             `<span>View Listing</span>` +
             `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>` +
           `</a>` +
@@ -1028,109 +1203,148 @@
     };
 
     if (listings.length <= 4) {
-      dom.drawerListingsList.innerHTML = listings.map(renderCard).join('');
+      dom.drawerListingsList.innerHTML = listings.map(renderRow).join('');
     } else {
-      const topHtml = listings.slice(0, 3).map(renderCard).join('');
-      const restHtml = listings.slice(3).map(renderCard).join('');
       const moreCount = listings.length - 3;
       dom.drawerListingsList.innerHTML =
-        topHtml +
+        listings.slice(0, 3).map(renderRow).join('') +
         `<details class="more-listings-disclosure">` +
-          `<summary class="more-listings-summary"><span>Show ${fmtInt.format(moreCount)} more open listing${moreCount === 1 ? '' : 's'}</span>${ICONS.chevron}</summary>` +
-          `<div class="listings-list more-listings-body">${restHtml}</div>` +
+          `<summary class="more-listings-summary"><span>Show ${fmtInt.format(moreCount)} more open listing${moreCount === 1 ? '' : 's'}</span>${CHEVRON_SVG}</summary>` +
+          `<div class="listings-list">${listings.slice(3).map(renderRow).join('')}</div>` +
         `</details>`;
     }
+  }
+
+  function buildVerdict(bldg) {
+    const c = bldg.counts || {};
+    const issues = [];
+    if (c.open_c > 0) issues.push(`${c.open_c} open Class C hazard${c.open_c === 1 ? '' : 's'}`);
+    if (c.heat_recent > 0) issues.push(`${c.heat_recent} recent heat complaint${c.heat_recent === 1 ? '' : 's'}`);
+    if ((c.pests_recent || 0) + (c.mold_recent || 0) > 0) {
+      issues.push(`${(c.pests_recent || 0) + (c.mold_recent || 0)} pest/mold filing${((c.pests_recent || 0) + (c.mold_recent || 0)) === 1 ? '' : 's'}`);
+    }
+    if (c.bedbug_infested_units > 0) {
+      issues.push(`${c.bedbug_infested_units} bedbug-infested unit${c.bedbug_infested_units === 1 ? '' : 's'}`);
+    }
+    if (issues.length === 0) {
+      return `Clean recent HPD record with zero open Class C hazards, heat outages, or pest spikes.`;
+    }
+    return `Primary factors: ${issues.join(', ')}.`;
+  }
+
+  function extractPositiveHealthScores(bd) {
+    if (!bd) return { heat: 10, pest: 10, hazard: 10, resp: 10 };
+    // v0.3 positive 0..10 scores
+    if (typeof bd.heat_score === 'number') {
+      return {
+        heat: Math.max(0, Math.min(10, bd.heat_score)),
+        pest: Math.max(0, Math.min(10, bd.pest_score)),
+        hazard: Math.max(0, Math.min(10, bd.hazard_score)),
+        resp: Math.max(0, Math.min(10, bd.responsiveness_score)),
+      };
+    }
+    // Backward-compatible conversion if reading older penalty breakdown
+    return {
+      heat: Math.max(0, Math.min(10, 10 * (1 - (Number(bd.heat) || 0) / 30))),
+      pest: Math.max(0, Math.min(10, 10 * (1 - (Number(bd.pests) || 0) / 30))),
+      hazard: Math.max(0, Math.min(10, 10 * (1 - (Number(bd.hazards) || 0) / 25))),
+      resp: Math.max(0, Math.min(10, 10 * (1 - (Number(bd.persistence) || 0) / 15))),
+    };
   }
 
   function renderDrawerDetails(lot, activeBldgId) {
     const bldg = lot.buildings.find((b) => b.id === activeBldgId) || lot.buildings[0];
     state.drawer.bldgId = bldg.id;
 
-    const boroName = (BOROUGHS[lot.boro] && BOROUGHS[lot.boro].name) || lot.city || lot.boro;
+    const boroName = (BOROUGHS[lot.boro] && BOROUGHS[lot.boro].name) || lot.boro;
+    const lm = state.landmarkId ? LANDMARK_MAP.get(state.landmarkId) : null;
+    let distText = '';
+    if (lm && typeof lot.lat === 'number' && typeof lot.lon === 'number') {
+      const d = calcLandmarkDistMi(lot.lat, lot.lon, lm);
+      if (Number.isFinite(d)) distText = `${formatWalkDist(d)} to ${lm.name}`;
+    }
+
     populateDrawerHeader({
       addr: bldg.addr,
       grade: bldg.grade,
       score: bldg.score,
+      nbhd: lot.neighborhood || '',
       boroName,
       zip: bldg.zip || lot.zip,
       bbl: lot.bbl,
       flags: bldg.flags,
       hpdUrl: bldg.hpd_url,
-      statuses: bldg.statuses,
+      distText,
     });
 
-    // Active Open Listings Banner (top of drawer when present)
+    renderDrawerRent(bldg.rent_estimate || null);
     renderDrawerListings(bldg);
 
-    // Unit & rank meta summary
-    const unitMetaParts = [];
-    unitMetaParts.push(bldg.units > 0 ? `${fmtInt.format(bldg.units)} units` : 'Units unlisted');
-    if (bldg.stories) unitMetaParts.push(`${bldg.stories} fl`);
-    if (lot.year_built) unitMetaParts.push(`Built ${lot.year_built}`);
-    if (bldg.borough_rank) unitMetaParts.push(`#${fmtInt.format(bldg.borough_rank)} in ${boroName}`);
-    dom.drawerUnitSummary.textContent = unitMetaParts.join(' · ');
+    const metaParts = [];
+    metaParts.push(bldg.units > 0 ? `${fmtInt.format(bldg.units)} units` : 'Units unlisted');
+    if (bldg.stories) metaParts.push(`${bldg.stories} fl`);
+    if (lot.year_built) metaParts.push(`Built ${lot.year_built}`);
+    if (bldg.borough_rank) metaParts.push(`#${fmtInt.format(bldg.borough_rank)} in ${boroName}`);
+    dom.drawerUnitSummary.textContent = metaParts.join(' · ');
 
-    // Verdict
     dom.drawerVerdict.textContent = buildVerdict(bldg);
 
-    // 4-Pillar Score Breakdown Bars
-    const bd = bldg.breakdown || { heat: 0, pests: 0, hazards: 0, persistence: 0 };
+    // Positive 0–10 Health Meters (left-to-right toward 10/10!)
+    const hs = extractPositiveHealthScores(bldg.breakdown);
     const ct = bldg.counts || {};
     const pillars = [
       {
         name: 'Heat & Hot Water',
-        penalty: Number(bd.heat) || 0,
-        max: 30,
-        detail: ct.heat_recent > 0 ? `${fmtInt.format(ct.heat_recent)} recent complaints` : 'No recent complaints',
+        val: hs.heat,
+        detail: ct.heat_recent > 0 ? `${fmtInt.format(ct.heat_recent)} recent complaints` : 'No recent issues',
       },
       {
-        name: 'Pests, Rats, Bedbugs & Mold',
-        penalty: Number(bd.pests) || 0,
-        max: 30,
+        name: 'Pests & Sanitation',
+        val: hs.pest,
         detail: [
           ct.pests_recent > 0 ? `${fmtInt.format(ct.pests_recent)} pest` : null,
           ct.mold_recent > 0 ? `${fmtInt.format(ct.mold_recent)} mold` : null,
-          ct.bedbug_infested_units > 0 ? `${fmtInt.format(ct.bedbug_infested_units)} bedbug units` : null,
-        ].filter(Boolean).join(', ') || 'No recent pest or bedbug filings',
+          ct.bedbug_infested_units > 0 ? `${fmtInt.format(ct.bedbug_infested_units)} bedbug` : null,
+        ].filter(Boolean).join(', ') || 'No recent filings',
       },
       {
-        name: 'Open Hazards (Class C & B)',
-        penalty: Number(bd.hazards) || 0,
-        max: 25,
-        detail: `${fmtInt.format(ct.open_c || 0)} open Class C · ${fmtInt.format(ct.open_b || 0)} open Class B · ${fmtInt.format(ct.open_a || 0)} open Class A`,
+        name: 'Building Safety',
+        val: hs.hazard,
+        detail: `${fmtInt.format(ct.open_c || 0)} open C · ${fmtInt.format(ct.open_b || 0)} open B`,
       },
       {
-        name: 'Persistence & Resolution Drag',
-        penalty: Number(bd.persistence) || 0,
-        max: 15,
-        detail: `${fmtInt.format(ct.total_violations || 0)} violations · ${fmtInt.format(ct.total_complaints || 0)} complaints logged`,
+        name: 'Repair Speed',
+        val: hs.resp,
+        detail: `${fmtInt.format(ct.total_violations || 0)} violations · ${fmtInt.format(ct.total_complaints || 0)} complaints`,
       },
     ];
 
     dom.drawerBreakdownList.innerHTML = pillars.map((p) => {
-      const pctOfCap = p.max > 0 ? p.penalty / p.max : 0;
-      const ratio = p.penalty <= 0 ? 0.02 : Math.min(1, Math.max(0.05, pctOfCap));
-      const fillCls = p.penalty <= 0.1 ? 'fill-good' : (pctOfCap < 0.35 ? 'fill-warn' : 'fill-bad');
-      const ptsLabel = p.penalty <= 0.05 ? `0.0 / ${p.max} pts` : `−${fmtScore.format(p.penalty)} / ${p.max} pts`;
+      const tier = healthTier(p.val);
+      const ratio = Math.max(0.03, Math.min(1, p.val / 10));
+      const scoreText = `${fmtScore.format(p.val)} / 10`;
       return (
-        `<div class="breakdown-item">` +
-          `<div class="breakdown-row-head">` +
-            `<span class="breakdown-name">${escapeHtml(p.name)}</span>` +
-            `<span class="breakdown-value">${ptsLabel} · ${escapeHtml(p.detail)}</span>` +
+        `<div class="health-item">` +
+          `<div class="health-head">` +
+            `<span class="health-name">${escapeHtml(p.name)}</span>` +
+            `<span class="health-score-wrap">` +
+              `<span class="health-detail">${escapeHtml(p.detail)}</span>` +
+              `<span class="health-num ${tier.num}">${scoreText}</span>` +
+            `</span>` +
           `</div>` +
-          `<div class="breakdown-track" role="img" aria-label="${escapeHtml(p.name)}: ${ptsLabel}, ${escapeHtml(p.detail)}">` +
-            `<div class="breakdown-fill ${fillCls}" style="--fill-ratio:${ratio.toFixed(3)}"></div>` +
+          `<div class="health-track" role="img" aria-label="${escapeHtml(p.name)}: ${scoreText}, ${escapeHtml(p.detail)}">` +
+            `<div class="health-fill ${tier.fill}" style="--fill-ratio:${ratio.toFixed(3)}"></div>` +
           `</div>` +
         `</div>`
       );
     }).join('');
 
-    // Parent BBL -> Sub-parent Buildings -> Units Hierarchy Tree
+    // Tax Lot -> Buildings -> Reported Units Tree (Flat Hairline)
     const totalLotBldgs = lot.buildings.length;
     const totalLotUnits = lot.lot_units_res || lot.buildings.reduce((s, x) => s + (x.units || 0), 0);
-    dom.drawerLotSummary.textContent = `${totalLotBldgs} building${totalLotBldgs === 1 ? '' : 's'} · ${totalLotUnits > 0 ? fmtInt.format(totalLotUnits) + ' lot units' : 'Lot units unlisted'}`;
+    dom.drawerLotSummary.textContent = `${totalLotBldgs} building${totalLotBldgs === 1 ? '' : 's'} · ${totalLotUnits > 0 ? fmtInt.format(totalLotUnits) + ' lot units' : 'Units unlisted'}`;
 
-    const ownerLine = lot.owner ? ` · Owner: ${escapeHtml(lot.owner)}` : '';
+    const ownerText = lot.owner ? `Owner: ${escapeHtml(lot.owner)}` : '';
     const subHtml = lot.buildings.map((sub) => {
       const isCur = sub.id === bldg.id;
       const apts = Array.isArray(sub.apartments) ? sub.apartments : [];
@@ -1142,18 +1356,17 @@
             if (a.total_v > 0) flagsMeta.push(`${a.total_v} viol`);
             if (a.complaints > 0) flagsMeta.push(`${a.complaints} comp`);
             return (
-              `<div class="unit-chip">` +
-                `<span class="unit-name">Apt ${escapeHtml(a.unit)}${a.story ? ` <small>(Fl ${escapeHtml(a.story)})</small>` : ''}</span>` +
+              `<div class="unit-row">` +
+                `<span class="unit-name">Apt ${escapeHtml(a.unit)}${a.story ? ` (Fl ${escapeHtml(a.story)})` : ''}</span>` +
                 `<span class="unit-counts">${flagsMeta.join(' · ') || 'Logged'}</span>` +
               `</div>`
             );
           }).join('') + `</div>`
-        : `<p class="unit-empty-note">No apartment-specific HPD filings logged (filings may be building-wide or clean).</p>`;
+        : `<p class="unit-empty-note">No apartment-specific HPD filings logged.</p>`;
 
       const switchBtn = !isCur
         ? `<button type="button" class="sibling-inspect-btn" data-inspect-bldg="${escapeHtml(sub.id)}">Inspect</button>`
         : `<span class="current-tag">Viewing</span>`;
-
       const subHasOpen = ((sub.flags & FLAGS.HAS_OPEN_LISTING) !== 0) || (Array.isArray(sub.open_listings) && sub.open_listings.length > 0);
       const subOpenBadge = subHasOpen ? '<span class="open-badge">Open</span>' : '';
 
@@ -1161,13 +1374,13 @@
         `<details class="sub-bldg-details"${isCur ? ' open' : ''}>` +
           `<summary class="sub-bldg-summary${isCur ? ' is-current' : ''}">` +
             `<span class="sub-bldg-title">` +
-              `${ICONS.chevron}` +
-              `<span class="grade-badge ${gradeClass(sub.grade)}" style="min-width:52px;padding:0.12rem 0.38rem;font-size:0.75rem;">${escapeHtml(sub.grade)} ${fmtScore.format(sub.score)}</span>` +
+              `${CHEVRON_SVG}` +
+              `<span class="grade-square ${gradeClass(sub.grade)}">${escapeHtml(sub.grade)}</span>` +
               `<span>${escapeHtml(sub.addr)}</span>` +
               subOpenBadge +
             `</span>` +
             `<span class="sub-bldg-meta">` +
-              `${sub.units > 0 ? fmtInt.format(sub.units) + ' u · ' : ''}${apts.length} apt${apts.length === 1 ? '' : 's'} ${switchBtn}` +
+              `${sub.units > 0 ? fmtInt.format(sub.units) + 'u · ' : ''}${apts.length} apts ${switchBtn}` +
             `</span>` +
           `</summary>` +
           aptBody +
@@ -1176,19 +1389,16 @@
     }).join('');
 
     dom.drawerHierarchy.innerHTML =
-      `<div class="lot-card">` +
-        `<div class="lot-card-header">` +
-          `<span class="lot-bbl-tag">Parent Tax Lot BBL ${escapeHtml(lot.bbl)} (Block ${lot.block}, Lot ${lot.lot})</span>` +
-          `<span class="drawer-section-meta">${escapeHtml(boroName)}${ownerLine}</span>` +
-        `</div>` +
-        `<div class="lot-sub-list">${subHtml}</div>` +
-      `</div>`;
+      `<div class="lot-header-line">` +
+        `<span>Tax Lot BBL ${escapeHtml(lot.bbl)} (Block ${lot.block}, Lot ${lot.lot})</span>` +
+        `<span>${ownerText}</span>` +
+      `</div>` +
+      subHtml;
 
-    // HPD Record Tabs
+    // Recent HPD Filings Tabs
     const vList = Array.isArray(bldg.recent_violations) ? bldg.recent_violations : [];
     const cList = Array.isArray(bldg.recent_complaints) ? bldg.recent_complaints : [];
     const bList = Array.isArray(bldg.bedbug_filings) ? bldg.bedbug_filings : [];
-
     dom.tabCountViolations.textContent = String(vList.length);
     dom.tabCountComplaints.textContent = String(cList.length);
     dom.tabCountBedbugs.textContent = String(bList.length);
@@ -1205,7 +1415,7 @@
     if (tabName === 'violations') {
       const list = Array.isArray(bldg.recent_violations) ? bldg.recent_violations : [];
       if (list.length === 0) {
-        dom.drawerRecordsList.innerHTML = '<p class="record-empty">No recent or open HPD violations logged for this building.</p>';
+        dom.drawerRecordsList.innerHTML = '<p class="record-empty">No recent or open HPD violations logged.</p>';
         return;
       }
       dom.drawerRecordsList.innerHTML = list.map((v) => {
@@ -1215,16 +1425,12 @@
         const statusStyle = isOpen ? 'rec-open' : 'rec-closed';
         const aptBadge = v.apt ? `<span class="rec-badge rec-neutral">Apt ${escapeHtml(v.apt)}</span>` : '';
         return (
-          `<article class="record-card">` +
-            `<div class="record-card-top">` +
-              `<div class="record-badges">` +
-                `<span class="rec-badge ${clsStyle}">Class ${escapeHtml(cls || '—')}</span>` +
-                `<span class="rec-badge ${statusStyle}">${escapeHtml(v.status || 'Unknown')}</span>` +
-                aptBadge +
-              `</div>` +
+          `<article class="record-row">` +
+            `<div class="record-top">` +
+              `<div class="record-badges"><span class="rec-badge ${clsStyle}">Class ${escapeHtml(cls || '—')}</span><span class="rec-badge ${statusStyle}">${escapeHtml(v.status || 'Unknown')}</span>${aptBadge}</div>` +
               `<span class="record-date">${escapeHtml(formatIsoDate(v.date))}</span>` +
             `</div>` +
-            `<p class="record-desc">${escapeHtml(v.desc || 'No violation description provided.')}</p>` +
+            `<p class="record-desc">${escapeHtml(v.desc || 'No description provided.')}</p>` +
           `</article>`
         );
       }).join('');
@@ -1234,7 +1440,7 @@
     if (tabName === 'complaints') {
       const list = Array.isArray(bldg.recent_complaints) ? bldg.recent_complaints : [];
       if (list.length === 0) {
-        dom.drawerRecordsList.innerHTML = '<p class="record-empty">No recent HPD complaints logged for this building.</p>';
+        dom.drawerRecordsList.innerHTML = '<p class="record-empty">No recent HPD complaints logged.</p>';
         return;
       }
       dom.drawerRecordsList.innerHTML = list.map((c) => {
@@ -1242,12 +1448,9 @@
         const statusStyle = isOpen ? 'rec-open' : 'rec-closed';
         const aptBadge = c.apt ? `<span class="rec-badge rec-neutral">Apt ${escapeHtml(c.apt)}</span>` : '';
         return (
-          `<article class="record-card">` +
-            `<div class="record-card-top">` +
-              `<div class="record-badges">` +
-                `<span class="rec-badge ${statusStyle}">${escapeHtml(c.status || 'Logged')}</span>` +
-                aptBadge +
-              `</div>` +
+          `<article class="record-row">` +
+            `<div class="record-top">` +
+              `<div class="record-badges"><span class="rec-badge ${statusStyle}">${escapeHtml(c.status || 'Logged')}</span>${aptBadge}</div>` +
               `<span class="record-date">${escapeHtml(formatIsoDate(c.date))}</span>` +
             `</div>` +
             `<p class="record-desc"><strong>${escapeHtml(c.category || 'Complaint')}</strong>${c.code ? ` — ${escapeHtml(c.code)}` : ''}</p>` +
@@ -1257,10 +1460,9 @@
       return;
     }
 
-    // Bedbugs tab
     const list = Array.isArray(bldg.bedbug_filings) ? bldg.bedbug_filings : [];
     if (list.length === 0) {
-      dom.drawerRecordsList.innerHTML = '<p class="record-empty">No HPD bedbug annual filings recorded for this building.</p>';
+      dom.drawerRecordsList.innerHTML = '<p class="record-empty">No HPD bedbug annual filings recorded.</p>';
       return;
     }
     dom.drawerRecordsList.innerHTML = list.map((f) => {
@@ -1269,41 +1471,42 @@
       const badgeTxt = hasInfest ? `${f.infested} Infested` : '0 Infested';
       const period = `${formatIsoDate(f.period_start)}${f.period_end ? ' – ' + formatIsoDate(f.period_end) : ''}`;
       return (
-        `<article class="record-card">` +
-          `<div class="record-card-top">` +
+        `<article class="record-row">` +
+          `<div class="record-top">` +
             `<div class="record-badges"><span class="rec-badge ${badgeCls}">${escapeHtml(badgeTxt)}</span></div>` +
             `<span class="record-date">${escapeHtml(period)}</span>` +
           `</div>` +
-          `<p class="record-desc">Infested units: <strong>${fmtInt.format(f.infested || 0)}</strong> · Eradicated: <strong>${fmtInt.format(f.eradicated || 0)}</strong> · Re-infested: <strong>${fmtInt.format(f.reinfested || 0)}</strong></p>` +
+          `<p class="record-desc">Infested: <strong>${fmtInt.format(f.infested || 0)}</strong> · Eradicated: <strong>${fmtInt.format(f.eradicated || 0)}</strong> · Re-infested: <strong>${fmtInt.format(f.reinfested || 0)}</strong></p>` +
         `</article>`
       );
     }).join('');
   }
 
   function closeInspector() {
-    if (dom.drawerDialog.open) {
-      dom.drawerDialog.close();
-    }
+    if (dom.drawerDialog.open) dom.drawerDialog.close();
   }
 
-  // ---- Reset All Filters ----
+  // ---- Filter Helpers ----
   function resetAllFilters() {
     state.query = '';
     dom.searchInput.value = '';
+    state.neighborhood = '';
+    state.landmarkId = '';
+    state.groupByNbhd = false;
     state.grades.clear();
     for (const k in state.toggles) state.toggles[k] = false;
     state.topRatedMode = false;
     state.savedBeforeTopRated = null;
+    if (state.sortBy === 'distance_asc') {
+      state.sortBy = state.sortBeforeLandmark || 'score_desc';
+    }
+    state.sortBeforeLandmark = null;
     applyFiltersAndRender(true);
   }
 
-  // ---- Top Rated Leaderboard Toggle ----
   function toggleTopRated() {
     if (!state.topRatedMode) {
-      state.savedBeforeTopRated = {
-        sortBy: state.sortBy,
-        grades: new Set(state.grades),
-      };
+      state.savedBeforeTopRated = { sortBy: state.sortBy, grades: new Set(state.grades) };
       state.topRatedMode = true;
       state.grades.clear();
       state.sortBy = 'score_desc';
@@ -1318,19 +1521,44 @@
     applyFiltersAndRender(true);
   }
 
-  // ---- Event Binding ----
+  function onLandmarkChange(newLandmarkId) {
+    state.landmarkId = newLandmarkId;
+    if (newLandmarkId) {
+      const lm = LANDMARK_MAP.get(newLandmarkId);
+      if (state.sortBy !== 'distance_asc') {
+        state.sortBeforeLandmark = state.sortBy;
+        state.sortBy = 'distance_asc';
+      }
+      state.neighborhood = '';
+      // Automatically switch to the landmark's borough if viewing a different single borough
+      if (lm && state.activeBoro !== 'all' && state.activeBoro !== lm.boro) {
+        selectBorough(lm.boro, true);
+        return;
+      }
+    } else if (state.sortBy === 'distance_asc') {
+      state.sortBy = state.sortBeforeLandmark || 'score_desc';
+      state.sortBeforeLandmark = null;
+    }
+    applyFiltersAndRender(true);
+  }
+
+  // ---- Events ----
   function bindEvents() {
     dom.themeToggle.addEventListener('click', toggleTheme);
 
-    // Borough switcher
     dom.boroughPills.addEventListener('click', (e) => {
-      const btn = e.target.closest('.boro-pill');
+      const btn = e.target.closest('.boro-tab');
       if (!btn || !btn.dataset.boro) return;
       if (btn.dataset.boro === state.activeBoro && state.sourcePool.length > 0) return;
-      selectBorough(btn.dataset.boro);
+      // Clear landmark if switching to a single borough where that landmark doesn't live
+      const lm = state.landmarkId ? LANDMARK_MAP.get(state.landmarkId) : null;
+      if (lm && btn.dataset.boro !== 'all' && btn.dataset.boro !== lm.boro) {
+        state.landmarkId = '';
+        if (state.sortBy === 'distance_asc') state.sortBy = state.sortBeforeLandmark || 'score_desc';
+      }
+      selectBorough(btn.dataset.boro, false);
     });
 
-    // Search input (instant <5ms filter)
     dom.searchInput.addEventListener('input', (e) => {
       state.query = e.target.value;
       applyFiltersAndRender(true);
@@ -1343,35 +1571,47 @@
       applyFiltersAndRender(true);
     });
 
-    // Sort select
+    dom.neighborhoodSelect.addEventListener('change', (e) => {
+      state.neighborhood = e.target.value;
+      if (state.neighborhood) state.groupByNbhd = false;
+      applyFiltersAndRender(true);
+    });
+
+    dom.landmarkSelect.addEventListener('change', (e) => onLandmarkChange(e.target.value));
+
+    dom.radiusSelect.addEventListener('change', (e) => {
+      state.radiusMi = Number(e.target.value) || 0.5;
+      applyFiltersAndRender(true);
+    });
+
     dom.sortSelect.addEventListener('change', (e) => {
       state.sortBy = e.target.value;
       applyFiltersAndRender(true);
     });
 
-    // Grade chips & Distribution bar segments
+    dom.groupNbhdBtn.addEventListener('click', () => {
+      state.groupByNbhd = !state.groupByNbhd;
+      if (state.groupByNbhd) state.neighborhood = '';
+      applyFiltersAndRender(true);
+    });
+
     function toggleGradeFilter(grade) {
       state.topRatedMode = false;
-      if (state.grades.has(grade)) {
-        state.grades.delete(grade);
-      } else {
-        state.grades.add(grade);
-      }
+      if (state.grades.has(grade)) state.grades.delete(grade);
+      else state.grades.add(grade);
       applyFiltersAndRender(true);
     }
 
-    document.querySelectorAll('.chip[data-grade]').forEach((btn) => {
+    document.querySelectorAll('.toggle-btn[data-grade]').forEach((btn) => {
       btn.addEventListener('click', () => toggleGradeFilter(btn.dataset.grade));
     });
 
     dom.gradeDistBar.addEventListener('click', (e) => {
       const seg = e.target.closest('.dist-seg');
-      if (!seg || !seg.dataset.grade) return;
-      toggleGradeFilter(seg.dataset.grade);
+      if (seg && seg.dataset.grade) toggleGradeFilter(seg.dataset.grade);
     });
 
-    // Condition & Program filter chips
-    document.querySelectorAll('.chip[data-filter]').forEach((btn) => {
+    document.querySelectorAll('.toggle-btn[data-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const key = btn.dataset.filter;
         state.topRatedMode = false;
@@ -1383,26 +1623,32 @@
     dom.clearFiltersBtn.addEventListener('click', resetAllFilters);
     dom.emptyResetBtn.addEventListener('click', resetAllFilters);
     dom.topRatedBtn.addEventListener('click', toggleTopRated);
-    dom.errorRetryBtn.addEventListener('click', () => selectBorough(state.activeBoro));
+    dom.errorRetryBtn.addEventListener('click', () => selectBorough(state.activeBoro, true));
 
-    // Virtualized Table scroll & resize
     dom.tableViewport.addEventListener('scroll', scheduleVirtualPaint, { passive: true });
     window.addEventListener('resize', () => {
-      if (state.filteredRows.length > 0) {
-        dom.tableSpacer.style.height = `${state.filteredRows.length * getRowHeight()}px`;
+      if (state.displayItems.length > 0) {
+        dom.tableSpacer.style.height = `${state.displayItems.length * getRowHeight()}px`;
         state.lastRangeKey = '';
         scheduleVirtualPaint();
       }
     }, { passive: true });
 
-    // Row click delegation -> Inspector Drawer
     dom.tableRows.addEventListener('click', (e) => {
+      const groupBtn = e.target.closest('.group-divider-row');
+      if (groupBtn && groupBtn.dataset.filterNbhd) {
+        const nb = groupBtn.dataset.filterNbhd;
+        if (!nb.endsWith('(Other)')) {
+          state.neighborhood = nb;
+          state.groupByNbhd = false;
+          applyFiltersAndRender(true);
+        }
+        return;
+      }
       const rowBtn = e.target.closest('.bldg-row');
-      if (!rowBtn) return;
-      openInspector(rowBtn.dataset.id, rowBtn.dataset.bbl);
+      if (rowBtn) openInspector(rowBtn.dataset.id, rowBtn.dataset.bbl);
     });
 
-    // Inspector Drawer controls
     dom.drawerCloseBtn.addEventListener('click', closeInspector);
     dom.drawerDialog.addEventListener('click', (e) => {
       if (e.target === dom.drawerDialog) closeInspector();
@@ -1413,9 +1659,7 @@
     });
 
     dom.drawerRetryBtn.addEventListener('click', () => {
-      if (state.drawer.bldgId && state.drawer.bbl) {
-        openInspector(state.drawer.bldgId, state.drawer.bbl);
-      }
+      if (state.drawer.bldgId && state.drawer.bbl) openInspector(state.drawer.bldgId, state.drawer.bbl);
     });
 
     dom.drawerCopyBbl.addEventListener('click', async () => {
@@ -1423,9 +1667,7 @@
       try {
         await navigator.clipboard.writeText(state.drawer.bbl);
         dom.drawerCopyBblLabel.textContent = 'Copied!';
-        window.setTimeout(() => {
-          dom.drawerCopyBblLabel.textContent = 'Copy BBL';
-        }, 1600);
+        window.setTimeout(() => { dom.drawerCopyBblLabel.textContent = 'Copy BBL'; }, 1600);
       } catch (_) {
         dom.drawerCopyBblLabel.textContent = state.drawer.bbl;
       }
@@ -1450,7 +1692,6 @@
       if (bldg) renderDrawerRecordsTab(bldg, tab.dataset.tab);
     });
 
-    // Global keyboard shortcut: '/' focuses search; Escape clears search if focused
     document.addEventListener('keydown', (e) => {
       if (dom.drawerDialog.open) return;
       const tag = document.activeElement ? document.activeElement.tagName : '';
@@ -1468,27 +1709,31 @@
   }
 
   // ---- Init ----
-  function resolveInitialBorough() {
+  function resolveInitialState() {
+    let boro = 'mn';
     try {
       const params = new URLSearchParams(window.location.search);
       const b = (params.get('boro') || '').toLowerCase();
-      if (b === 'all' || Object.prototype.hasOwnProperty.call(BOROUGHS, b)) {
-        return b;
+      if (b === 'all' || Object.prototype.hasOwnProperty.call(BOROUGHS, b)) boro = b;
+      if ((params.get('filter') || '').toLowerCase() === 'open_listings') {
+        state.toggles.open_listings = true;
+      }
+      const lm = (params.get('landmark') || '').toLowerCase();
+      if (lm && LANDMARK_MAP.has(lm)) {
+        state.landmarkId = lm;
+        state.sortBy = 'distance_asc';
+        const lmObj = LANDMARK_MAP.get(lm);
+        if (b === '' && lmObj) boro = lmObj.boro;
       }
     } catch (_) {}
-    return 'mn';
+    return boro;
   }
 
   function init() {
     syncThemeButton();
+    populateLandmarkSelect();
     bindEvents();
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if ((params.get('filter') || '').toLowerCase() === 'open_listings') {
-        state.toggles.open_listings = true;
-      }
-    } catch (_) {}
-    selectBorough(resolveInitialBorough());
+    selectBorough(resolveInitialState(), true);
   }
 
   if (document.readyState === 'loading') {

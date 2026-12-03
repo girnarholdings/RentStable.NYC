@@ -131,6 +131,23 @@ pub mod flags {
     pub const DHCR_MASK: u16 = STATUS_421A | STATUS_J51 | GARDEN_COMPLEX | HOTEL_SRO;
 }
 
+/// Compact `u8` provenance code for `BoroughRow.16` (`rent_source`).
+pub mod rent_source {
+    pub const NONE: u8 = 0;
+    pub const LIVE_LISTING: u8 = 1;
+    pub const LAST_SEEN_LISTING: u8 = 2;
+    pub const ZIP_BENCHMARK: u8 = 3;
+
+    pub fn code_str(src: u8) -> &'static str {
+        match src {
+            LIVE_LISTING => "live",
+            LAST_SEEN_LISTING => "last_seen",
+            ZIP_BENCHMARK => "zip_est",
+            _ => "none",
+        }
+    }
+}
+
 /// Extracts DHCR regulatory status bitflags from STATUS1/STATUS2/STATUS3 text,
 /// tolerating intra-word PDF kerning spaces (e.g. `"GAR DEN COMPL EX"`).
 pub fn parse_dhcr_status_flags(status1: &str, status2: Option<&str>, status3: Option<&str>) -> u16 {
@@ -269,6 +286,9 @@ pub struct BblLot {
     pub pluto_units_total: Option<u32>,
     pub year_built: Option<u16>,
     pub owner_name: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub neighborhood: Option<String>,
     pub updated_at: String,
 }
 
@@ -455,6 +475,18 @@ pub struct GeocodeCacheEntry {
     pub cached_at: String,
 }
 
+/// Official NYC 5-digit ZIP code monthly rent benchmark (`zip_rent_benchmarks`, HUD SAFMR / Census ACS).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ZipRentBenchmark {
+    pub zip: String,
+    pub rent_studio: Option<u32>,
+    pub rent_1br: Option<u32>,
+    pub rent_2br: Option<u32>,
+    pub rent_3br: Option<u32>,
+    pub source: String,
+    pub updated_at: String,
+}
+
 // ============================================================================
 // Edge JSON Shard Contract Structs (`web/data/*`)
 // ============================================================================
@@ -536,8 +568,8 @@ pub struct MetaFile {
     pub boroughs: BTreeMap<String, BoroughSummary>,
 }
 
-/// Positional 14-element tuple struct serialized by `serde_json` as a compact JSON array:
-/// `[id, bbl, addr, addr2, zip, units, score, grade, flags, open_c, heat, pests, bedbugs, lot_bldgs]`.
+/// Positional 20-element tuple struct serialized by `serde_json` as a compact JSON array:
+/// `[id, bbl, addr, addr2, zip, units, score, grade, flags, open_c, heat, pests, bedbugs, lot_bldgs, rent_min, rent_max, rent_source, nbhd_idx, lat_e4, lon_e4]`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BoroughRow(
     pub String, // 0: id ("1015380021-01")
@@ -554,9 +586,15 @@ pub struct BoroughRow(
     pub u32,    // 11: pests (recent pest/vermin complaints)
     pub u32,    // 12: bedbugs (recent infested dwelling units)
     pub u16,    // 13: lot_bldgs (sub-buildings on parent BBL; >1 = multi-building lot)
+    pub u32,    // 14: rent_min (monthly USD min rent estimate, 0 if unknown)
+    pub u32,    // 15: rent_max (monthly USD max rent estimate, 0 if unknown)
+    pub u8,     // 16: rent_source (0=none, 1=live_listing, 2=last_seen_listing, 3=zip_benchmark)
+    pub u16,    // 17: nbhd_idx (index into BoroughShard.neighborhoods; 0 = Unknown / "")
+    pub i32,    // 18: lat_e4 ((lat * 10_000.0).round() as i32, 0 if missing)
+    pub i32,    // 19: lon_e4 ((lon * 10_000.0).round() as i32, 0 if missing)
 );
 
-pub const BOROUGH_SHARD_COLUMNS: [&str; 14] = [
+pub const BOROUGH_SHARD_COLUMNS: [&str; 20] = [
     "id",
     "bbl",
     "addr",
@@ -571,6 +609,12 @@ pub const BOROUGH_SHARD_COLUMNS: [&str; 14] = [
     "pests",
     "bedbugs",
     "lot_bldgs",
+    "rent_min",
+    "rent_max",
+    "rent_source",
+    "nbhd_idx",
+    "lat_e4",
+    "lon_e4",
 ];
 
 /// `web/data/<boro>.json` (`mn.json`, `bx.json`, `bk.json`, `qn.json`, `si.json`).
@@ -579,15 +623,47 @@ pub struct BoroughShard {
     pub boro: String,
     pub boro_id: u8,
     pub columns: Vec<String>,
+    /// Deduplicated per-borough neighborhood table (`index 0` is always `""` for Unknown).
+    #[serde(default)]
+    pub neighborhoods: Vec<String>,
     pub rows: Vec<BoroughRow>,
 }
 
+/// Positive `0.0..=10.0` Pillar Health Scores (`10.0` = spotless/clean, `0.0` = severe misery).
+/// Composite score satisfies `score ≈ 3.0*heat_score + 3.0*pest_score + 2.5*hazard_score + 1.5*responsiveness_score`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScoreBreakdown {
-    pub heat: f32,
-    pub pests: f32,
-    pub hazards: f32,
-    pub persistence: f32,
+    pub heat_score: f32,
+    pub pest_score: f32,
+    pub hazard_score: f32,
+    pub responsiveness_score: f32,
+}
+
+impl ScoreBreakdown {
+    pub fn from_penalties(
+        penalty_heat: f32,
+        penalty_pests: f32,
+        penalty_hazards: f32,
+        penalty_persistence: f32,
+    ) -> Self {
+        let round1 = |v: f32| ((v.clamp(0.0, 10.0) * 10.0).round()) / 10.0;
+        Self {
+            heat_score: round1(10.0 * (1.0 - penalty_heat / 30.0)),
+            pest_score: round1(10.0 * (1.0 - penalty_pests / 30.0)),
+            hazard_score: round1(10.0 * (1.0 - penalty_hazards / 25.0)),
+            responsiveness_score: round1(10.0 * (1.0 - penalty_persistence / 15.0)),
+        }
+    }
+}
+
+/// Building-level rent range / price provenance (`BuildingDetail.rent_estimate`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RentEstimate {
+    pub min: u32,
+    pub max: u32,
+    /// `"live"` | `"last_seen"` | `"zip_est"`
+    pub source: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -712,6 +788,8 @@ pub struct BuildingDetail {
     pub flags: u16,
     pub breakdown: ScoreBreakdown,
     pub counts: IssueCounts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rent_estimate: Option<RentEstimate>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_listings: Vec<OpenListingDetail>,
     pub apartments: Vec<ApartmentDetail>,
@@ -730,6 +808,12 @@ pub struct LotDetail {
     pub lot: u32,
     pub zip: String,
     pub city: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lat: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lon: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub year_built: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -808,9 +892,21 @@ mod tests {
             0,
             0,
             1,
+            2800,
+            3600,
+            rent_source::ZIP_BENCHMARK,
+            1,
+            407821,
+            -739514,
         );
         let json = serde_json::to_string(&row).unwrap();
         assert!(json.starts_with("[\"1015380021-01\",\"1015380021\","));
+
+        let bd = ScoreBreakdown::from_penalties(0.0, 15.0, 25.0, 3.0);
+        assert_eq!(bd.heat_score, 10.0);
+        assert_eq!(bd.pest_score, 5.0);
+        assert_eq!(bd.hazard_score, 0.0);
+        assert_eq!(bd.responsiveness_score, 8.0);
     }
 
     #[test]

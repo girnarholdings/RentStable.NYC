@@ -37,12 +37,26 @@ boros = ("mn.json", "bx.json", "bk.json", "qn.json", "si.json")
 total_boro_br = 0
 max_boro_br = 0
 total_boro_raw = 0
+total_rows = 0
+rent_cov = 0
+geo_cov = 0
+nbhd_cov = 0
 for name in boros:
     raw = open(os.path.join(data_dir, name), "rb").read()
     comp = brotli.compress(raw, quality=6)
     total_boro_raw += len(raw)
     total_boro_br += len(comp)
     max_boro_br = max(max_boro_br, len(comp))
+    shard = json.loads(raw)
+    for r in shard.get("rows", []):
+        total_rows += 1
+        if len(r) >= 20:
+            if r[16] != 0:
+                rent_cov += 1
+            if r[17] != 0:
+                nbhd_cov += 1
+            if r[18] != 0 and r[19] != 0:
+                geo_cov += 1
 
 meta_raw = open(os.path.join(data_dir, "meta.json"), "rb").read()
 meta_br = len(brotli.compress(meta_raw, quality=6))
@@ -60,6 +74,7 @@ for i in range(256):
     if sz > max_detail_br:
         max_detail_br = sz
 
+pct = lambda n: round(100.0 * n / total_rows, 2) if total_rows else 0.0
 print(f"METRIC total_borough_br_bytes={total_boro_br}")
 print(f"METRIC max_borough_br_bytes={max_boro_br}")
 print(f"METRIC total_borough_raw_bytes={total_boro_raw}")
@@ -68,4 +83,7 @@ print(f"METRIC max_detail_bucket_br_bytes={max_detail_br}")
 print(f"METRIC total_detail_br_bytes={total_detail_br}")
 print(f"METRIC open_listings_count={meta.get('totals', {}).get('open_listings_count', 0)}")
 print(f"METRIC buildings_with_listings={meta.get('totals', {}).get('buildings_with_listings', 0)}")
+print(f"METRIC rent_coverage_pct={pct(rent_cov)}")
+print(f"METRIC geo_coverage_pct={pct(geo_cov)}")
+print(f"METRIC nbhd_coverage_pct={pct(nbhd_cov)}")
 PY

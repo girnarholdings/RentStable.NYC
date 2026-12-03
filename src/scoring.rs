@@ -1339,6 +1339,9 @@ mod tests {
             pluto_units_total: units,
             year_built: Some(1925),
             owner_name: Some("TEST OWNER LLC".to_string()),
+            lat: Some(40.7985),
+            lon: Some(-73.9682),
+            neighborhood: Some("Upper West Side".to_string()),
             updated_at: "2026-12-02T00:00:00Z".to_string(),
         };
         let bldg = Building {

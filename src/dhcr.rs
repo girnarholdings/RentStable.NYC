@@ -652,6 +652,9 @@ pub(crate) fn group_dhcr_rows(
             pluto_units_total: None,
             year_built: None,
             owner_name: None,
+            lat: None,
+            lon: None,
+            neighborhood: None,
             updated_at: now.clone(),
         });
 

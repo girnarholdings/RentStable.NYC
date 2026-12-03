@@ -49,6 +49,8 @@ struct PlutoLotRow {
     num_floors: Option<u16>,
     year_built: Option<u16>,
     owner_name: Option<String>,
+    lat: Option<f64>,
+    lon: Option<f64>,
 }
 
 /// Ingests official NYC Open Data HPD datasets (`kj4p-ruqc`, `64uk-42ks` PLUTO, `wvxf-dwi5`
@@ -637,7 +639,8 @@ async fn fetch_pluto_lots(
             let query = vec![
                 (
                     "$select",
-                    "bbl,unitsres,unitstotal,numfloors,yearbuilt,ownername".to_string(),
+                    "bbl,unitsres,unitstotal,numfloors,yearbuilt,ownername,latitude,longitude"
+                        .to_string(),
                 ),
                 ("$where", format!("bbl >= {lo} AND bbl < {hi}")),
                 ("$limit", "500000".to_string()),
@@ -668,6 +671,8 @@ fn parse_pluto_csv(csv_text: &str, bbl_set: &HashSet<String>) -> Result<Vec<Plut
     let i_flr = idx.get("numfloors").copied();
     let i_yr = idx.get("yearbuilt").copied();
     let i_own = idx.get("ownername").copied();
+    let i_lat = idx.get("latitude").copied();
+    let i_lon = idx.get("longitude").copied();
 
     let mut out = Vec::new();
     for rec in rdr.records() {
@@ -687,6 +692,8 @@ fn parse_pluto_csv(csv_text: &str, bbl_set: &HashSet<String>) -> Result<Vec<Plut
         let year_built =
             parse_f64_u16_opt(get_col(&rec, i_yr)).filter(|&y| (1750..=2030).contains(&y));
         let owner_name = non_empty_string(get_col(&rec, i_own));
+        let lat = parse_f64_opt(get_col(&rec, i_lat)).filter(|&v| (40.45..=40.95).contains(&v));
+        let lon = parse_f64_opt(get_col(&rec, i_lon)).filter(|&v| (-74.30..=-73.65).contains(&v));
 
         out.push(PlutoLotRow {
             bbl,
@@ -695,12 +702,20 @@ fn parse_pluto_csv(csv_text: &str, bbl_set: &HashSet<String>) -> Result<Vec<Plut
             num_floors,
             year_built,
             owner_name,
+            lat,
+            lon,
         });
     }
     Ok(out)
 }
 
+fn parse_f64_opt(raw: Option<&str>) -> Option<f64> {
+    let v: f64 = raw?.trim().parse().ok()?;
+    if v.is_finite() { Some(v) } else { None }
+}
+
 fn apply_pluto_enrichment(conn: &mut Connection, rows: &[PlutoLotRow]) -> Result<()> {
+    let lot_meta = load_lot_boro_zip(conn)?;
     let tx = conn.transaction()?;
     {
         let mut lot_stmt = tx.prepare_cached(
@@ -708,8 +723,11 @@ fn apply_pluto_enrichment(conn: &mut Connection, rows: &[PlutoLotRow]) -> Result
              SET pluto_units_res   = COALESCE(?1, pluto_units_res),
                  pluto_units_total = COALESCE(?2, pluto_units_total),
                  year_built        = COALESCE(?3, year_built),
-                 owner_name        = COALESCE(?4, owner_name)
-             WHERE bbl = ?5",
+                 owner_name        = COALESCE(?4, owner_name),
+                 lat               = COALESCE(?5, lat),
+                 lon               = COALESCE(?6, lon),
+                 neighborhood      = COALESCE(?7, neighborhood)
+             WHERE bbl = ?8",
         )?;
         let mut bldg_stmt = tx.prepare_cached(
             "UPDATE buildings
@@ -727,11 +745,17 @@ fn apply_pluto_enrichment(conn: &mut Connection, rows: &[PlutoLotRow]) -> Result
         )?;
 
         for r in rows {
+            let nbhd = lot_meta
+                .get(&r.bbl)
+                .map(|(boro, zip)| derive_nyc_neighborhood(*boro, zip, r.lat, r.lon).to_string());
             lot_stmt.execute(params![
                 r.units_res,
                 r.units_total,
                 r.year_built,
                 r.owner_name,
+                r.lat,
+                r.lon,
+                nbhd,
                 r.bbl,
             ])?;
             bldg_stmt.execute(params![r.year_built, r.owner_name, r.num_floors, r.bbl])?;
@@ -742,6 +766,298 @@ fn apply_pluto_enrichment(conn: &mut Connection, rows: &[PlutoLotRow]) -> Result
     }
     tx.commit()?;
     Ok(())
+}
+
+fn load_lot_boro_zip(conn: &Connection) -> Result<HashMap<String, (u8, String)>> {
+    let mut stmt = conn.prepare("SELECT bbl, borough, zipcode FROM bbl_lots")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, u8>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut map = HashMap::with_capacity(50_000);
+    for row in rows {
+        let (bbl, boro, zip) = row?;
+        map.insert(bbl, (boro, zip));
+    }
+    Ok(map)
+}
+
+/// Fast single-pass PLUTO (`64uk-42ks`) coordinate + NYC neighborhood backfill for `bbl_lots`.
+pub fn backfill_pluto_geo(
+    conn: &mut Connection,
+    client: &reqwest::Client,
+    rt: &tokio::runtime::Runtime,
+) -> Result<usize> {
+    let st = Instant::now();
+    let lot_meta = load_lot_boro_zip(conn)?;
+    let bbl_set: Arc<HashSet<String>> = Arc::new(lot_meta.keys().cloned().collect());
+
+    let mut geo_rows: HashMap<String, (Option<f64>, Option<f64>)> =
+        HashMap::with_capacity(lot_meta.len());
+
+    let pluto_coords: Vec<(String, Option<f64>, Option<f64>)> = rt.block_on(async {
+        let mut handles = Vec::with_capacity(5);
+        for boro_id in 1..=5u64 {
+            let client = client.clone();
+            let bbl_set = Arc::clone(&bbl_set);
+            handles.push(tokio::spawn(async move {
+                let lo = boro_id * 1_000_000_000;
+                let hi = (boro_id + 1) * 1_000_000_000;
+                let query = vec![
+                    ("$select", "bbl,latitude,longitude".to_string()),
+                    ("$where", format!("bbl >= {lo} AND bbl < {hi}")),
+                    ("$limit", "500000".to_string()),
+                ];
+                let body = fetch_csv_with_retry(&client, PLUTO_URL, &query).await?;
+                let mut rdr = csv::ReaderBuilder::new()
+                    .flexible(true)
+                    .from_reader(body.as_bytes());
+                let headers = rdr.headers()?.clone();
+                let idx = header_index_map(&headers);
+                let i_bbl = idx.get("bbl").copied();
+                let i_lat = idx.get("latitude").copied();
+                let i_lon = idx.get("longitude").copied();
+                let mut out = Vec::new();
+                for rec in rdr.records().flatten() {
+                    let Some(bbl) = parse_or_compose_bbl(get_col(&rec, i_bbl), None, None, None)
+                    else {
+                        continue;
+                    };
+                    if !bbl_set.contains(&bbl) {
+                        continue;
+                    }
+                    let lat = parse_f64_opt(get_col(&rec, i_lat))
+                        .filter(|&v| (40.45..=40.95).contains(&v));
+                    let lon = parse_f64_opt(get_col(&rec, i_lon))
+                        .filter(|&v| (-74.30..=-73.65).contains(&v));
+                    out.push((bbl, lat, lon));
+                }
+                Ok::<_, anyhow::Error>(out)
+            }));
+        }
+        let mut all = Vec::with_capacity(50_000);
+        for h in handles {
+            all.extend(h.await.context("pluto geo task panicked")??);
+        }
+        Ok::<_, anyhow::Error>(all)
+    })?;
+
+    for (bbl, lat, lon) in pluto_coords {
+        geo_rows.insert(bbl, (lat, lon));
+    }
+
+    let mut updates: Vec<(String, Option<f64>, Option<f64>, Option<String>)> =
+        Vec::with_capacity(lot_meta.len());
+    let mut with_coords = 0usize;
+    for (bbl, (boro, zip)) in &lot_meta {
+        let (lat, lon) = geo_rows.get(bbl).copied().unwrap_or((None, None));
+        if lat.is_some() && lon.is_some() {
+            with_coords += 1;
+        }
+        let nbhd = derive_nyc_neighborhood(*boro, zip, lat, lon).to_string();
+        updates.push((bbl.clone(), lat, lon, Some(nbhd)));
+    }
+
+    db::update_lot_geo_batch(conn, &updates)?;
+    println!(
+        "  [pluto_geo] updated {} lots ({} with lat/lon, 100% neighborhood) in {:.2}s",
+        updates.len(),
+        with_coords,
+        st.elapsed().as_secs_f64()
+    );
+    Ok(with_coords)
+}
+
+/// Derives an accurate NYC neighborhood name from `(borough, zipcode, lat, lon)` using
+/// coordinate-disambiguated ZIP boundaries and borough fallbacks.
+pub(crate) fn derive_nyc_neighborhood(
+    borough: u8,
+    zipcode: &str,
+    lat: Option<f64>,
+    lon: Option<f64>,
+) -> &'static str {
+    let lat_v = lat.unwrap_or(0.0);
+    let lon_v = lon.unwrap_or(0.0);
+    let has_geo = lat.is_some() && lon.is_some();
+
+    match zipcode.trim() {
+        // Manhattan
+        "10001" => {
+            if has_geo && lon_v < -73.996 {
+                "Chelsea"
+            } else {
+                "Midtown South / Penn Station"
+            }
+        }
+        "10002" => {
+            if has_geo && lon_v < -73.993 {
+                "Chinatown"
+            } else {
+                "Lower East Side"
+            }
+        }
+        "10003" => {
+            if has_geo && lat_v >= 40.7335 {
+                "Union Square / Gramercy"
+            } else {
+                "East Village"
+            }
+        }
+        "10004" | "10005" | "10006" | "10007" | "10038" | "10280" | "10282" => "Financial District",
+        "10009" => {
+            if has_geo && lat_v >= 40.7305 {
+                "StuyTown / Peter Cooper"
+            } else {
+                "East Village"
+            }
+        }
+        "10010" => {
+            if has_geo && lat_v >= 40.736 && lon_v > -73.982 {
+                "StuyTown / Peter Cooper"
+            } else {
+                "Gramercy / Flatiron"
+            }
+        }
+        "10011" => {
+            if has_geo && lat_v < 40.7385 {
+                "West Village"
+            } else {
+                "Chelsea"
+            }
+        }
+        "10012" => {
+            if has_geo && lon_v > -73.9975 && lat_v < 40.7245 {
+                "Little Italy / Nolita"
+            } else if has_geo && lat_v < 40.726 {
+                "SoHo"
+            } else {
+                "Greenwich Village"
+            }
+        }
+        "10013" => {
+            if has_geo && lon_v > -74.001 && lat_v >= 40.717 {
+                "Little Italy / Nolita"
+            } else if has_geo && lon_v > -74.002 {
+                "Chinatown"
+            } else {
+                "TriBeCa"
+            }
+        }
+        "10014" => "West Village",
+        "10016" => "Murray Hill / Kips Bay",
+        "10017" => "Midtown East",
+        "10018" => "Midtown West / Garment District",
+        "10019" | "10036" => "Hell's Kitchen / Midtown West",
+        "10021" | "10028" | "10065" | "10075" | "10128" => "Upper East Side",
+        "10022" => "Midtown East / Sutton Place",
+        "10023" | "10024" => "Upper West Side",
+        "10025" => {
+            if has_geo && lat_v >= 40.802 {
+                "Morningside Heights"
+            } else {
+                "Upper West Side"
+            }
+        }
+        "10026" | "10027" | "10030" | "10037" | "10039" => "Central Harlem",
+        "10029" | "10035" => "East Harlem",
+        "10031" => "Hamilton Heights",
+        "10032" | "10033" => "Washington Heights",
+        "10034" | "10040" => "Inwood",
+        "10044" => "Roosevelt Island",
+
+        // Bronx
+        "10451" | "10454" | "10455" => "Mott Haven / Melrose",
+        "10452" | "10456" => "Concourse / Highbridge",
+        "10453" => "University Heights / Morris Heights",
+        "10457" | "10458" => "Fordham / Belmont",
+        "10459" | "10474" => "Hunts Point / Longwood",
+        "10460" | "10462" => "Parkchester / West Farms",
+        "10461" | "10465" => "Pelham Bay / Throgs Neck",
+        "10463" | "10471" => "Riverdale / Kingsbridge",
+        "10464" => "City Island / Pelham Bay",
+        "10466" | "10469" | "10475" => "Williamsbridge / Baychester",
+        "10467" | "10468" => "Norwood / Kingsbridge Heights",
+        "10470" => "Woodlawn / Wakefield",
+        "10472" | "10473" => "Soundview / Castle Hill",
+
+        // Brooklyn
+        "11201" => {
+            if has_geo && lon_v < -73.991 {
+                "Brooklyn Heights"
+            } else {
+                "Downtown Brooklyn"
+            }
+        }
+        "11203" => "East Flatbush",
+        "11204" | "11219" => "Bensonhurst / Borough Park",
+        "11205" => "Fort Greene / Clinton Hill",
+        "11206" | "11221" | "11237" => "Bushwick",
+        "11207" | "11208" => "East New York / Cypress Hills",
+        "11209" => "Bay Ridge",
+        "11210" | "11230" => "Midwood / Flatbush",
+        "11211" | "11249" => "Williamsburg",
+        "11212" | "11236" => "Brownsville / Canarsie",
+        "11213" | "11225" => "Crown Heights",
+        "11214" => "Bath Beach / Bensonhurst",
+        "11215" | "11217" => "Park Slope / Boerum Hill",
+        "11216" | "11233" => "Bed-Stuy",
+        "11218" => "Kensington / Windsor Terrace",
+        "11220" | "11232" => "Sunset Park",
+        "11222" => "Greenpoint",
+        "11223" | "11229" => "Gravesend / Sheepshead Bay",
+        "11224" => "Coney Island",
+        "11226" => "Flatbush",
+        "11228" => "Dyker Heights",
+        "11231" => "Carroll Gardens / Cobble Hill",
+        "11234" => "Flatlands / Marine Park",
+        "11235" => "Brighton Beach / Sheepshead Bay",
+        "11238" => "Prospect Heights / Clinton Hill",
+
+        // Queens
+        "11101" | "11109" => "Long Island City",
+        "11102" | "11103" | "11105" | "11106" => "Astoria",
+        "11104" => "Sunnyside",
+        "11354" | "11355" | "11358" => "Flushing",
+        "11356" | "11357" => "College Point / Whitestone",
+        "11360" | "11361" | "11364" => "Bayside",
+        "11365" | "11366" | "11367" => "Fresh Meadows / Kew Gardens Hills",
+        "11368" => "Corona",
+        "11369" | "11370" => "East Elmhurst",
+        "11372" => "Jackson Heights",
+        "11373" => "Elmhurst",
+        "11374" => "Rego Park",
+        "11375" => "Forest Hills",
+        "11377" => "Woodside",
+        "11378" | "11379" => "Maspeth / Middle Village",
+        "11385" => "Ridgewood / Glendale",
+        "11412" | "11423" | "11432" | "11433" | "11434" | "11435" => "Jamaica / Briarwood",
+        "11414" | "11416" | "11417" => "Ozone Park / Howard Beach",
+        "11415" | "11418" | "11419" | "11421" => "Kew Gardens / Richmond Hill",
+        "11691" | "11692" | "11693" | "11694" => "Rockaways",
+
+        // Staten Island
+        "10301" => "St. George / Grymes Hill",
+        "10302" | "10303" => "Port Richmond / Mariners Harbor",
+        "10304" => "Stapleton",
+        "10305" => "Rosebank / Arrochar",
+        "10306" => "New Dorp",
+        "10307" | "10308" | "10309" => "South Shore",
+        "10310" => "West Brighton",
+        "10312" => "Eltingville / Annadale",
+        "10314" => "Willowbrook / Bulls Head",
+
+        _ => match borough {
+            1 => "Manhattan",
+            2 => "Bronx",
+            3 => "Brooklyn",
+            4 => "Queens",
+            5 => "Staten Island",
+            _ => "New York City",
+        },
+    }
 }
 
 // ============================================================================

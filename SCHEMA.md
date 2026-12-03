@@ -80,7 +80,7 @@ Base endpoint: `https://data.cityofnewyork.us/resource/<id>.csv` (or `.json`). A
   2. **Sub-Parent (`buildings`)**: `bldg_id = "{bbl}-{seq:02}"` (`"1015380021-01"`). Single-building lots have 1 row (`-01`); multi-building lots/complexes have `-01`, `-02`, ... matched to HPD `building_id` by normalized street + house number (falling back to the lot's sole building when `dhcr_building_count == 1`, or distributing/attaching lot-level events cleanly).
   3. **Child (`units`)**: `(bldg_id, unit_number)` rolled up from HPD violations & complaints where `apartment` is a real apartment token (exclude empty, `"BLDG"`, `"BUILDING"`, `"ALL"`, `"PUBLIC"`, `"BASEMENT"`, `"CELLAR"`, `"HALL"`, `"LOBBY"`, `"ROOF"`, `"SUPT"`).
 
-All 10 tables (`bbl_lots`, `buildings`, `units`, `hpd_violations`, `hpd_complaints`, `hpd_bedbugs`, `building_scores`, `scrape_runs`, `open_listings`, `geocode_cache`) and WAL/index setup are implemented in [`src/db.rs`](src/db.rs).
+All 11 tables (`bbl_lots` [including `lat`, `lon`, `neighborhood`], `buildings`, `units`, `hpd_violations`, `hpd_complaints`, `hpd_bedbugs`, `building_scores`, `scrape_runs`, `open_listings`, `geocode_cache`, `zip_rent_benchmarks`) and safe `ALTER TABLE` online migrations + WAL/index setup are implemented in [`src/db.rs`](src/db.rs).
 
 ### Module Entry Points (called by `src/main.rs`)
 - `@ingester`:
@@ -173,18 +173,27 @@ All serde structs live in `src/models.rs` (`MetaFile`, `BoroughShard`, `BoroughR
 Keys in `boroughs` are `"mn"`, `"bx"`, `"bk"`, `"qn"`, `"si"`. `top_buildings` has up to 20 highest-scoring buildings in that borough (preferring buildings with known registered units >= 6 so real multi-family buildings headline the leaderboard); `worst_buildings` has up to 20 lowest-scoring buildings.
 
 ### 4.2 `web/data/<boro>.json` (`mn.json`, `bx.json`, `bk.json`, `qn.json`, `si.json` — `models::BoroughShard`)
-Compact positional tuple rows (`BoroughRow`) for `<10ms` `JSON.parse` and `<300 KB` Brotli per borough:
+Compact 20-element positional tuple rows (`BoroughRow`) + deduplicated `neighborhoods` lookup table for `<10ms` `JSON.parse`, `<2ms` landmark proximity distance filter, and compact Brotli shards:
 ```json
 {
   "boro": "mn",
   "boro_id": 1,
-  "columns": ["id", "bbl", "addr", "addr2", "zip", "units", "score", "grade", "flags", "open_c", "heat", "pests", "bedbugs", "lot_bldgs"],
+  "columns": [
+    "id", "bbl", "addr", "addr2", "zip", "units", "score", "grade", "flags",
+    "open_c", "heat", "pests", "bedbugs", "lot_bldgs",
+    "rent_min", "rent_max", "rent_source", "nbhd_idx", "lat_e4", "lon_e4"
+  ],
+  "neighborhoods": ["", "Chelsea", "East Village", "Upper East Side", "Upper West Side"],
   "rows": [
-    ["1015380021-01", "1015380021", "235 EAST 92 ST", "", "10128", 48, 88.5, "A", 0, 0, 0, 0, 0, 1]
+    ["1015380021-01", "1015380021", "235 EAST 92 ST", "", "10128", 48, 88.5, "A", 0, 0, 0, 0, 0, 1, 2950, 3680, 3, 3, 407821, -739514]
   ]
 }
 ```
-**Exact Positional Indices (`row[0..13]`)**:
+**Neighborhood Lookup Convention**:
+- `neighborhoods[0]` is ALWAYS `""` (Unknown / unmapped).
+- `neighborhoods[1..]` are the sorted unique neighborhood names in that borough (`shard.neighborhoods[row[17]]`).
+
+**Exact Positional Indices (`row[0..19]`)**:
 - `row[0]`: `id` (`string`, e.g. `"1015380021-01"`)
 - `row[1]`: `bbl` (`string`, 10-digit BBL)
 - `row[2]`: `addr` (`string`, primary street address)
@@ -199,6 +208,12 @@ Compact positional tuple rows (`BoroughRow`) for `<10ms` `JSON.parse` and `<300 
 - `row[11]`: `pests` (`number`, recent pest/rats/mice/roaches complaints)
 - `row[12]`: `bedbugs` (`number`, recent bedbug infested dwelling units)
 - `row[13]`: `lot_bldgs` (`number`, total rent-stabilized sub-buildings on parent BBL)
+- `row[14]`: `rent_min` (`number`, monthly USD min rent estimate; `0` when `rent_source === 0`)
+- `row[15]`: `rent_max` (`number`, monthly USD max rent estimate; `0` when `rent_source === 0`)
+- `row[16]`: `rent_source` (`number`, `models::rent_source`: `0`=none, `1`=live_listing, `2`=last_seen_listing, `3`=zip_benchmark)
+- `row[17]`: `nbhd_idx` (`number`, `u16` index into `shard.neighborhoods`; `0` = Unknown/`""`)
+- `row[18]`: `lat_e4` (`number`, `Math.round(lat * 10000)` e.g. `407821` = `40.7821°N`, ~11m precision; `0` if missing)
+- `row[19]`: `lon_e4` (`number`, `Math.round(lon * 10000)` e.g. `-739514` = `-73.9514°W`, ~8m precision; `0` if missing)
 
 ### 4.3 `web/data/details/<2-hex-prefix>.json` (`00.json`..`ff.json` — `models::DetailShardMap`)
 256 bucket files keyed by 10-digit parent `bbl` so clicking any building loads its entire parent BBL, all sibling sub-buildings on the lot, reported apartment/unit breakdown, and recent violations/complaints in one tiny (~15–40 KB Brotli) cacheable request.
@@ -233,6 +248,9 @@ function detailBucketHex(bbl) {
     "lot": 21,
     "zip": "10128",
     "city": "MANHATTAN",
+    "neighborhood": "Upper East Side",
+    "lat": 40.7821,
+    "lon": -73.9514,
     "year_built": 1928,
     "owner": "235 E 92 LLC",
     "lot_units_res": 48,
@@ -254,10 +272,10 @@ function detailBucketHex(bbl) {
         "city_rank": 4812,
         "flags": 0,
         "breakdown": {
-          "heat": 3.5,
-          "pests": 4.0,
-          "hazards": 2.5,
-          "persistence": 1.5
+          "heat_score": 8.8,
+          "pest_score": 8.7,
+          "hazard_score": 9.0,
+          "responsiveness_score": 9.0
         },
         "counts": {
           "open_a": 1,
@@ -269,6 +287,12 @@ function detailBucketHex(bbl) {
           "pests_recent": 1,
           "mold_recent": 0,
           "bedbug_infested_units": 0
+        },
+        "rent_estimate": {
+          "min": 2950,
+          "max": 3680,
+          "source": "zip_est",
+          "label": "HUD FY2025 SAFMR · ZIP 10128 (1–2 BR)"
         },
         "open_listings": [
           {

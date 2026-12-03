@@ -12,8 +12,9 @@ use crate::db;
 use crate::models::{
     AggregateStats, ApartmentDetail, BOROUGH_SHARD_COLUMNS, BedbugSummary, Borough, BoroughRow,
     BoroughShard, BoroughSummary, BuildingDetail, ComplaintSummary, DetailShardMap, GradeCounts,
-    IssueCounts, LeaderboardEntry, LotDetail, MetaFile, OpenListingDetail, ScoreBreakdown,
-    ViolationSummary, detail_bucket_hex, flags, make_hpd_url,
+    IssueCounts, LeaderboardEntry, LotDetail, MetaFile, OpenListing, OpenListingDetail,
+    RentEstimate, ScoreBreakdown, ViolationSummary, ZipRentBenchmark, detail_bucket_hex, flags,
+    make_hpd_url, rent_source,
 };
 use crate::scoring::{
     BldgLookup, col_str, compute_pk_ranges, is_status_open, open_readonly_wal, parse_bbl_u64,
@@ -46,6 +47,9 @@ struct LotRow {
     pluto_units_res: Option<u32>,
     year_built: Option<u16>,
     owner_name: Option<String>,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    neighborhood: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -138,12 +142,12 @@ fn export_db_impl(
     fs::create_dir_all(&details_dir)
         .with_context(|| format!("failed to create {}", details_dir.display()))?;
 
-    // 1. Load parent lots
+    // 1. Load parent lots (including v0.3 lat/lon/neighborhood)
     let mut lots_by_bbl: HashMap<u64, LotRow> = HashMap::with_capacity(55_000);
     {
         let mut stmt = conn.prepare(
             "SELECT bbl, borough, block, lot, zipcode, city, dhcr_building_count,
-                    pluto_units_res, year_built, owner_name
+                    pluto_units_res, year_built, owner_name, lat, lon, neighborhood
              FROM bbl_lots",
         )?;
         let mut rows = stmt.query([])?;
@@ -151,6 +155,21 @@ fn export_db_impl(
             let Some(bbl_num) = col_str(row, 0).and_then(parse_bbl_u64) else {
                 continue;
             };
+            let raw_lat = row
+                .get::<_, Option<f64>>(10)?
+                .filter(|v| v.is_finite() && (40.4..=41.0).contains(v));
+            let raw_lon = row
+                .get::<_, Option<f64>>(11)?
+                .filter(|v| v.is_finite() && (-74.3..=-73.6).contains(v));
+            let (lat, lon) = match (raw_lat, raw_lon) {
+                (Some(la), Some(lo)) => (Some(la), Some(lo)),
+                _ => (None, None),
+            };
+            let neighborhood = row
+                .get::<_, Option<String>>(12)?
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
             let lot = LotRow {
                 borough: row.get(1)?,
                 block: row.get(2)?,
@@ -170,6 +189,9 @@ fn export_db_impl(
                     .get::<_, Option<String>>(9)?
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty()),
+                lat,
+                lon,
+                neighborhood,
             };
             lots_by_bbl.insert(bbl_num, lot);
         }
@@ -397,28 +419,45 @@ fn export_db_impl(
         (a, v, c, b)
     };
 
-    // 6b. Load active open listings per building and synchronize HAS_OPEN_LISTING flag bit
+    // 6b. Load active & historical open listings + official ZIP rent benchmarks
+    let active_by_bldg = db::load_active_listings_by_bldg(conn)?;
+    let inactive_by_bldg = db::load_inactive_listings_by_bldg(conn)?;
+    let zip_benchmarks = db::load_zip_rent_benchmarks(conn)?;
+
     let mut listings_per_bldg: Vec<Vec<OpenListingDetail>> = vec![Vec::new(); n];
     let mut raw_listing_counts: Vec<usize> = vec![0; n];
-    {
-        let active_by_bldg = db::load_active_listings_by_bldg(conn)?;
-        for (bldg_id, list) in active_by_bldg {
-            if let Some(&idx) = lookup.by_bldg_id.get(&bldg_id) {
-                raw_listing_counts[idx] = list.len();
-                listings_per_bldg[idx] = list
-                    .iter()
-                    .take(MAX_LISTINGS_PER_BLDG)
-                    .map(OpenListingDetail::from)
-                    .collect();
-            }
-        }
-    }
+    let mut rent_ranges: Vec<(u32, u32, u8)> = vec![(0, 0, rent_source::NONE); n];
+    let mut rent_estimates: Vec<Option<RentEstimate>> = vec![None; n];
+
     for (idx, b) in bldgs.iter_mut().enumerate() {
-        if raw_listing_counts[idx] > 0 {
+        let active_list = active_by_bldg.get(&b.bldg_id).map(Vec::as_slice);
+        if let Some(list) = active_list
+            && !list.is_empty()
+        {
+            raw_listing_counts[idx] = list.len();
+            listings_per_bldg[idx] = list
+                .iter()
+                .take(MAX_LISTINGS_PER_BLDG)
+                .map(OpenListingDetail::from)
+                .collect();
             b.flags |= flags::HAS_OPEN_LISTING;
         } else {
             b.flags &= !flags::HAS_OPEN_LISTING;
         }
+
+        let inactive_list = inactive_by_bldg.get(&b.bldg_id).map(Vec::as_slice);
+        let lot_zip = parse_bbl_u64(&b.bbl)
+            .and_then(|num| lots_by_bbl.get(&num))
+            .map(|l| l.zipcode.as_str());
+        let (r_min, r_max, r_src, est) = compute_rent_estimate(
+            active_list,
+            inactive_list,
+            &b.zipcode,
+            lot_zip,
+            &zip_benchmarks,
+        );
+        rent_ranges[idx] = (r_min, r_max, r_src);
+        rent_estimates[idx] = est;
     }
 
     // 7. Build MetaFile + 5 BoroughShards
@@ -535,10 +574,44 @@ fn export_db_impl(
             a.bbl.cmp(&b.bbl).then_with(|| a.bldg_id.cmp(&b.bldg_id))
         });
 
+        // Build deduplicated sorted neighborhood table for this borough (`index 0` is always "" for Unknown)
+        let mut nbhd_set: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+        for &idx in indices.iter() {
+            if let Some(bbl_num) = parse_bbl_u64(&bldgs[idx].bbl)
+                && let Some(lot) = lots_by_bbl.get(&bbl_num)
+                && let Some(nbhd) = lot.neighborhood.as_deref()
+            {
+                nbhd_set.insert(nbhd);
+            }
+        }
+        let mut neighborhoods: Vec<String> = Vec::with_capacity(nbhd_set.len() + 1);
+        neighborhoods.push(String::new());
+        let mut nbhd_to_idx: HashMap<&str, u16> = HashMap::with_capacity(nbhd_set.len());
+        for name in nbhd_set {
+            let id = neighborhoods.len().min(usize::from(u16::MAX)) as u16;
+            neighborhoods.push(name.to_string());
+            nbhd_to_idx.insert(name, id);
+        }
+
         let rows: Vec<BoroughRow> = indices
             .iter()
             .map(|&idx| {
                 let b = &bldgs[idx];
+                let (rent_min, rent_max, rent_src) = rent_ranges[idx];
+                let lot_opt = parse_bbl_u64(&b.bbl).and_then(|num| lots_by_bbl.get(&num));
+                let nbhd_idx = lot_opt
+                    .and_then(|l| l.neighborhood.as_deref())
+                    .and_then(|name| nbhd_to_idx.get(name).copied())
+                    .unwrap_or(0);
+                let lat_e4 = lot_opt
+                    .and_then(|l| l.lat)
+                    .map(|v| (v * 10_000.0).round() as i32)
+                    .unwrap_or(0);
+                let lon_e4 = lot_opt
+                    .and_then(|l| l.lon)
+                    .map(|v| (v * 10_000.0).round() as i32)
+                    .unwrap_or(0);
+
                 BoroughRow(
                     b.bldg_id.clone(),
                     b.bbl.clone(),
@@ -554,6 +627,12 @@ fn export_db_impl(
                     b.pests_recent,
                     b.bedbug_infested,
                     b.lot_bldgs,
+                    rent_min,
+                    rent_max,
+                    rent_src,
+                    nbhd_idx,
+                    lat_e4,
+                    lon_e4,
                 )
             })
             .collect();
@@ -609,6 +688,7 @@ fn export_db_impl(
                     .iter()
                     .map(|c| (*c).to_string())
                     .collect(),
+                neighborhoods,
                 rows,
             },
         ));
@@ -670,12 +750,12 @@ fn export_db_impl(
                 borough_rank: b.borough_rank,
                 city_rank: b.city_rank,
                 flags: b.flags,
-                breakdown: ScoreBreakdown {
-                    heat: b.penalty_heat,
-                    pests: b.penalty_pests,
-                    hazards: b.penalty_hazards,
-                    persistence: b.penalty_persistence,
-                },
+                breakdown: ScoreBreakdown::from_penalties(
+                    b.penalty_heat,
+                    b.penalty_pests,
+                    b.penalty_hazards,
+                    b.penalty_persistence,
+                ),
                 counts: IssueCounts {
                     open_a: b.open_a,
                     open_b: b.open_b,
@@ -687,6 +767,7 @@ fn export_db_impl(
                     mold_recent: b.mold_recent,
                     bedbug_infested_units: b.bedbug_infested,
                 },
+                rent_estimate: std::mem::take(&mut rent_estimates[idx]),
                 open_listings,
                 apartments,
                 recent_violations,
@@ -707,6 +788,9 @@ fn export_db_impl(
                 lot: lot.lot,
                 zip: lot.zipcode.clone(),
                 city: lot.city.clone(),
+                neighborhood: lot.neighborhood.clone(),
+                lat: lot.lat.map(round5),
+                lon: lot.lon.map(round5),
                 year_built: lot.year_built,
                 owner: lot.owner_name.clone(),
                 lot_units_res: lot.pluto_units_res,
@@ -1075,6 +1159,126 @@ fn round1_f32(v: f64) -> f32 {
     if r == 0.0 { 0.0 } else { r as f32 }
 }
 
+fn round5(v: f64) -> f64 {
+    (v * 100_000.0).round() / 100_000.0
+}
+
+/// Computes the building rent range with 3-tier transparent provenance:
+/// 1. Live active listings (`rent_source::LIVE_LISTING`)
+/// 2. Last-seen historical listings (`rent_source::LAST_SEEN_LISTING`)
+/// 3. Official NYC ZIP rent benchmark (`rent_source::ZIP_BENCHMARK`)
+fn compute_rent_estimate(
+    active: Option<&[OpenListing]>,
+    inactive: Option<&[OpenListing]>,
+    bldg_zip: &str,
+    lot_zip: Option<&str>,
+    zip_benchmarks: &HashMap<String, ZipRentBenchmark>,
+) -> (u32, u32, u8, Option<RentEstimate>) {
+    // Priority 1: Active open listings with valid monthly rent
+    if let Some(list) = active {
+        let mut r_min = u32::MAX;
+        let mut r_max = 0u32;
+        let mut priced = 0usize;
+        for item in list {
+            if let Some(r) = item.monthly_rent.filter(|&v| v > 0) {
+                r_min = r_min.min(r);
+                r_max = r_max.max(r);
+                priced += 1;
+            }
+        }
+        if priced > 0 {
+            let label = if priced == 1 {
+                "1 active listing".to_string()
+            } else {
+                format!("{priced} active listings")
+            };
+            return (
+                r_min,
+                r_max,
+                rent_source::LIVE_LISTING,
+                Some(RentEstimate {
+                    min: r_min,
+                    max: r_max,
+                    source: rent_source::code_str(rent_source::LIVE_LISTING).to_string(),
+                    label,
+                }),
+            );
+        }
+    }
+
+    // Priority 2: Most recent historical ("last seen") listings with valid monthly rent
+    if let Some(list) = inactive {
+        let mut r_min = u32::MAX;
+        let mut r_max = 0u32;
+        let mut priced = 0usize;
+        let mut latest_month: Option<&str> = None;
+        for item in list {
+            if let Some(r) = item.monthly_rent.filter(|&v| v > 0) {
+                r_min = r_min.min(r);
+                r_max = r_max.max(r);
+                priced += 1;
+                if latest_month.is_none() && item.last_seen_at.len() >= 7 {
+                    latest_month = Some(&item.last_seen_at[..7]);
+                }
+            }
+        }
+        if priced > 0 {
+            let label = match latest_month {
+                Some(ym) => format!("Last seen listing ({ym})"),
+                None => "Last seen listing".to_string(),
+            };
+            return (
+                r_min,
+                r_max,
+                rent_source::LAST_SEEN_LISTING,
+                Some(RentEstimate {
+                    min: r_min,
+                    max: r_max,
+                    source: rent_source::code_str(rent_source::LAST_SEEN_LISTING).to_string(),
+                    label,
+                }),
+            );
+        }
+    }
+
+    // Priority 3: Official ZIP-level rent benchmark (prefer 1BR–2BR range)
+    let bench = zip_benchmarks
+        .get(bldg_zip.trim())
+        .or_else(|| lot_zip.and_then(|z| zip_benchmarks.get(z.trim())));
+    if let Some(b) = bench {
+        let low = b
+            .rent_1br
+            .or(b.rent_studio)
+            .or(b.rent_2br)
+            .or(b.rent_3br)
+            .filter(|&v| v > 0);
+        let high = b
+            .rent_2br
+            .or(b.rent_1br)
+            .or(b.rent_3br)
+            .or(b.rent_studio)
+            .filter(|&v| v > 0);
+        if let (Some(a), Some(c)) = (low, high) {
+            let r_min = a.min(c);
+            let r_max = a.max(c);
+            let label = format!("ZIP {} {} (1BR–2BR)", b.zip, b.source);
+            return (
+                r_min,
+                r_max,
+                rent_source::ZIP_BENCHMARK,
+                Some(RentEstimate {
+                    min: r_min,
+                    max: r_max,
+                    source: rent_source::code_str(rent_source::ZIP_BENCHMARK).to_string(),
+                    label,
+                }),
+            );
+        }
+    }
+
+    (0, 0, rent_source::NONE, None)
+}
+
 fn violation_tier(status: &str, class: &str) -> u8 {
     let is_open = is_status_open(status);
     let c = class
@@ -1219,6 +1423,9 @@ mod tests {
             pluto_units_total: Some(48),
             year_built: Some(1928),
             owner_name: Some("235 E 92 LLC".into()),
+            lat: Some(40.7821),
+            lon: Some(-73.9514),
+            neighborhood: Some("Upper East Side".into()),
             updated_at: "2026-12-02T00:00:00Z".into(),
         };
         let bldg = Building {
@@ -1327,6 +1534,30 @@ mod tests {
         )
         .unwrap();
 
+        db::update_lot_geo_batch(
+            &mut conn,
+            &[(
+                "1015380021".to_string(),
+                Some(40.7822),
+                Some(-73.9511),
+                Some("Upper East Side".to_string()),
+            )],
+        )
+        .unwrap();
+        db::upsert_zip_rent_benchmarks(
+            &mut conn,
+            &[ZipRentBenchmark {
+                zip: "10128".into(),
+                rent_studio: Some(2650),
+                rent_1br: Some(2950),
+                rent_2br: Some(3450),
+                rent_3br: Some(4300),
+                source: "HUD FY2026 SAFMR".into(),
+                updated_at: "2026-12-02T00:00:00Z".into(),
+            }],
+        )
+        .unwrap();
+
         score_db(&mut conn, NaiveDate::from_ymd_opt(2026, 12, 2).unwrap()).unwrap();
 
         let tmp = std::env::temp_dir().join(format!("nyc-rs-export-test-{}", std::process::id()));
@@ -1347,9 +1578,17 @@ mod tests {
         let mn: BoroughShard =
             serde_json::from_slice(&fs::read(tmp.join("mn.json")).unwrap()).unwrap();
         assert_eq!(mn.rows.len(), 1);
+        assert_eq!(mn.neighborhoods, vec!["", "Upper East Side"]);
         assert_eq!(mn.rows[0].0, "1015380021-01");
         assert_eq!(mn.rows[0].5, 48);
         assert_ne!(mn.rows[0].8 & flags::HAS_OPEN_LISTING, 0);
+        // Active listing takes priority over ZIP benchmark
+        assert_eq!(mn.rows[0].14, 2450);
+        assert_eq!(mn.rows[0].15, 2450);
+        assert_eq!(mn.rows[0].16, rent_source::LIVE_LISTING);
+        assert_eq!(mn.rows[0].17, 1);
+        assert_eq!(mn.rows[0].18, 407822);
+        assert_eq!(mn.rows[0].19, -739511);
 
         let bucket_hex = detail_bucket_hex("1015380021");
         assert_eq!(bucket_hex, "51");
@@ -1358,18 +1597,76 @@ mod tests {
         )
         .unwrap();
         let lot_detail = &detail_map["1015380021"];
+        assert_eq!(lot_detail.neighborhood.as_deref(), Some("Upper East Side"));
+        assert_eq!(lot_detail.lat, Some(40.7822));
+        assert_eq!(lot_detail.lon, Some(-73.9511));
         assert_eq!(lot_detail.buildings.len(), 1);
         let bd = &lot_detail.buildings[0];
         assert_eq!(
             bd.hpd_url,
             "https://hpdonline.nyc.gov/hpdonline/building/1065/overview"
         );
+        assert!((0.0..=10.0).contains(&bd.breakdown.heat_score));
+        assert!((0.0..=10.0).contains(&bd.breakdown.pest_score));
+        assert!((0.0..=10.0).contains(&bd.breakdown.hazard_score));
+        assert!((0.0..=10.0).contains(&bd.breakdown.responsiveness_score));
+        let est = bd.rent_estimate.as_ref().unwrap();
+        assert_eq!(est.min, 2450);
+        assert_eq!(est.max, 2450);
+        assert_eq!(est.source, "live");
         assert_eq!(bd.open_listings.len(), 1);
         assert_eq!(bd.open_listings[0].source, "housing_connect");
         assert_eq!(bd.open_listings[0].rent, Some(2450));
         assert_eq!(bd.apartments.len(), 1);
         assert_eq!(bd.recent_violations[0].date.as_deref(), Some("2026-11-12"));
         assert_eq!(bd.recent_complaints[0].date, "2026-11-28");
+
+        // Verify fallback priority 2 (last_seen) and priority 3 (zip_est)
+        let (lmin, lmax, lsrc, lest) = compute_rent_estimate(
+            None,
+            Some(&[OpenListing {
+                listing_id: "old-1".into(),
+                source: "stuytown".into(),
+                listing_type: "rental".into(),
+                bbl: "1015380021".into(),
+                bldg_id: "1015380021-01".into(),
+                address: "235 EAST 92 ST".into(),
+                unit: Some("2B".into()),
+                bedrooms: Some(1.0),
+                monthly_rent: Some(3100),
+                summary: None,
+                url: "https://example.com/1".into(),
+                deadline: None,
+                first_seen_at: "2026-10-01T00:00:00Z".into(),
+                last_seen_at: "2026-11-15T00:00:00Z".into(),
+                is_active: false,
+            }]),
+            "10128",
+            None,
+            &HashMap::new(),
+        );
+        assert_eq!(
+            (lmin, lmax, lsrc),
+            (3100, 3100, rent_source::LAST_SEEN_LISTING)
+        );
+        assert_eq!(lest.unwrap().label, "Last seen listing (2026-11)");
+
+        let mut zmap = HashMap::new();
+        zmap.insert(
+            "10128".to_string(),
+            ZipRentBenchmark {
+                zip: "10128".into(),
+                rent_studio: Some(2650),
+                rent_1br: Some(2950),
+                rent_2br: Some(3450),
+                rent_3br: Some(4300),
+                source: "HUD FY2026 SAFMR".into(),
+                updated_at: "2026-12-02T00:00:00Z".into(),
+            },
+        );
+        let (zmin, zmax, zsrc, zest) = compute_rent_estimate(None, None, "10128", None, &zmap);
+        assert_eq!((zmin, zmax, zsrc), (2950, 3450, rent_source::ZIP_BENCHMARK));
+        assert_eq!(zest.unwrap().source, "zip_est");
 
         let _ = fs::remove_dir_all(&tmp);
     }

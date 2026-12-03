@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::models::{
     BblLot, Building, BuildingScore, GeocodeCacheEntry, HpdBedbug, HpdComplaint, HpdViolation,
-    OpenListing, ScrapeRun, UnitRecord,
+    OpenListing, ScrapeRun, UnitRecord, ZipRentBenchmark,
 };
 
 pub const DEFAULT_DB_PATH: &str = "data/nyc_rs.db";
@@ -50,7 +50,7 @@ fn configure_pragmas(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Creates all 8 canonical tables and supporting indexes idempotently.
+/// Creates all canonical tables, safe column migrations, and supporting indexes idempotently.
 pub fn init_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS bbl_lots (
@@ -65,10 +65,21 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
             pluto_units_total   INTEGER,
             year_built          INTEGER,
             owner_name          TEXT,
+            lat                 REAL,
+            lon                 REAL,
+            neighborhood        TEXT,
             updated_at          TEXT NOT NULL
-        );
+        );",
+    )
+    .context("failed to create bbl_lots table")?;
 
-        CREATE TABLE IF NOT EXISTS buildings (
+    // Safe online migration for existing databases created prior to v0.3
+    ensure_column(conn, "bbl_lots", "lat", "REAL")?;
+    ensure_column(conn, "bbl_lots", "lon", "REAL")?;
+    ensure_column(conn, "bbl_lots", "neighborhood", "TEXT")?;
+
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS buildings (
             bldg_id             TEXT PRIMARY KEY,
             bbl                 TEXT NOT NULL REFERENCES bbl_lots(bbl) ON DELETE CASCADE,
             borough             INTEGER NOT NULL CHECK (borough BETWEEN 1 AND 5),
@@ -220,6 +231,16 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
             cached_at       TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS zip_rent_benchmarks (
+            zip          TEXT PRIMARY KEY,
+            rent_studio  INTEGER,
+            rent_1br     INTEGER,
+            rent_2br     INTEGER,
+            rent_3br     INTEGER,
+            source       TEXT NOT NULL,
+            updated_at   TEXT NOT NULL
+        );
+
         CREATE INDEX IF NOT EXISTS idx_bbl_lots_borough ON bbl_lots(borough);
         CREATE INDEX IF NOT EXISTS idx_buildings_bbl ON buildings(bbl);
         CREATE INDEX IF NOT EXISTS idx_buildings_borough ON buildings(borough);
@@ -240,6 +261,21 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_open_listings_active ON open_listings(is_active, bbl, bldg_id);",
     )
     .context("failed to initialize SQLite schema")?;
+    Ok(())
+}
+
+fn ensure_column(conn: &Connection, table: &str, col_name: &str, col_type: &str) -> Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let cols = stmt.query_map([], |r| r.get::<_, String>(1))?;
+    for c in cols {
+        if c?.eq_ignore_ascii_case(col_name) {
+            return Ok(());
+        }
+    }
+    conn.execute_batch(&format!(
+        "ALTER TABLE {table} ADD COLUMN {col_name} {col_type};"
+    ))
+    .with_context(|| format!("failed to add column {table}.{col_name}"))?;
     Ok(())
 }
 
@@ -303,8 +339,9 @@ pub fn upsert_dhcr_borough(
         let mut lot_stmt = tx.prepare_cached(
             "INSERT INTO bbl_lots (
                 bbl, borough, block, lot, zipcode, city, dhcr_building_count,
-                pluto_units_res, pluto_units_total, year_built, owner_name, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                pluto_units_res, pluto_units_total, year_built, owner_name,
+                lat, lon, neighborhood, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT(bbl) DO UPDATE SET
                 zipcode             = excluded.zipcode,
                 city                = excluded.city,
@@ -313,6 +350,9 @@ pub fn upsert_dhcr_borough(
                 pluto_units_total   = COALESCE(excluded.pluto_units_total, bbl_lots.pluto_units_total),
                 year_built          = COALESCE(excluded.year_built, bbl_lots.year_built),
                 owner_name          = COALESCE(excluded.owner_name, bbl_lots.owner_name),
+                lat                 = COALESCE(excluded.lat, bbl_lots.lat),
+                lon                 = COALESCE(excluded.lon, bbl_lots.lon),
+                neighborhood        = COALESCE(excluded.neighborhood, bbl_lots.neighborhood),
                 updated_at          = excluded.updated_at",
         )?;
         for l in lots {
@@ -328,6 +368,9 @@ pub fn upsert_dhcr_borough(
                 l.pluto_units_total,
                 l.year_built,
                 l.owner_name,
+                l.lat,
+                l.lon,
+                l.neighborhood,
                 l.updated_at,
             ])?;
         }
@@ -599,7 +642,7 @@ pub fn upsert_open_listings_for_source(
                 address       = excluded.address,
                 unit          = excluded.unit,
                 bedrooms      = excluded.bedrooms,
-                monthly_rent  = excluded.monthly_rent,
+                monthly_rent  = COALESCE(excluded.monthly_rent, open_listings.monthly_rent),
                 summary       = excluded.summary,
                 url           = excluded.url,
                 deadline      = excluded.deadline,
@@ -708,6 +751,100 @@ pub fn load_active_listings_by_bldg(
     Ok(map)
 }
 
+/// Loads historical (`is_active = 0`) listings with known `monthly_rent`, grouped by `bldg_id`
+/// and ordered newest-first (`last_seen_at DESC`) for Priority-2 "last seen" rent ranges.
+pub fn load_inactive_listings_by_bldg(
+    conn: &Connection,
+) -> Result<HashMap<String, Vec<OpenListing>>> {
+    let mut stmt = conn.prepare(
+        "SELECT listing_id, source, listing_type, bbl, bldg_id, address, unit,
+                bedrooms, monthly_rent, summary, url, deadline,
+                first_seen_at, last_seen_at, is_active
+         FROM open_listings
+         WHERE is_active = 0 AND monthly_rent IS NOT NULL AND monthly_rent > 0
+         ORDER BY last_seen_at DESC, monthly_rent ASC",
+    )?;
+    let rows = stmt.query_map([], map_open_listing_row)?;
+    let mut map: HashMap<String, Vec<OpenListing>> = HashMap::new();
+    for r in rows {
+        let item = r?;
+        map.entry(item.bldg_id.clone()).or_default().push(item);
+    }
+    Ok(map)
+}
+
+/// Batch-upserts official NYC ZIP-code rent benchmarks (`zip_rent_benchmarks`).
+pub fn upsert_zip_rent_benchmarks(conn: &mut Connection, rows: &[ZipRentBenchmark]) -> Result<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT OR REPLACE INTO zip_rent_benchmarks (
+                zip, rent_studio, rent_1br, rent_2br, rent_3br, source, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?;
+        for z in rows {
+            stmt.execute(params![
+                z.zip,
+                z.rent_studio,
+                z.rent_1br,
+                z.rent_2br,
+                z.rent_3br,
+                z.source,
+                z.updated_at,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Loads all `zip_rent_benchmarks` keyed by 5-digit `zip`.
+pub fn load_zip_rent_benchmarks(conn: &Connection) -> Result<HashMap<String, ZipRentBenchmark>> {
+    let mut stmt = conn.prepare(
+        "SELECT zip, rent_studio, rent_1br, rent_2br, rent_3br, source, updated_at
+         FROM zip_rent_benchmarks",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(ZipRentBenchmark {
+            zip: r.get(0)?,
+            rent_studio: r.get(1)?,
+            rent_1br: r.get(2)?,
+            rent_2br: r.get(3)?,
+            rent_3br: r.get(4)?,
+            source: r.get(5)?,
+            updated_at: r.get(6)?,
+        })
+    })?;
+    let mut map = HashMap::with_capacity(256);
+    for r in rows {
+        let item = r?;
+        map.insert(item.zip.clone(), item);
+    }
+    Ok(map)
+}
+
+/// Fast single-transaction batch updater for `bbl_lots` coordinates & neighborhood (`(bbl, lat, lon, neighborhood)`).
+pub fn update_lot_geo_batch(
+    conn: &mut Connection,
+    rows: &[(String, Option<f64>, Option<f64>, Option<String>)],
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "UPDATE bbl_lots
+             SET lat          = COALESCE(?2, lat),
+                 lon          = COALESCE(?3, lon),
+                 neighborhood = COALESCE(?4, neighborhood)
+             WHERE bbl = ?1",
+        )?;
+        for (bbl, lat, lon, nbhd) in rows {
+            stmt.execute(params![bbl, lat, lon, nbhd])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 fn map_open_listing_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OpenListing> {
     Ok(OpenListing {
         listing_id: r.get(0)?,
@@ -747,6 +884,9 @@ mod tests {
             pluto_units_total: Some(24),
             year_built: Some(1952),
             owner_name: Some("ARLO GARDENS LLC".to_string()),
+            lat: Some(40.6184),
+            lon: Some(-74.0932),
+            neighborhood: Some("Grymes Hill".to_string()),
             updated_at: "2026-12-02T00:00:00Z".to_string(),
         };
         let b1 = Building {
@@ -812,9 +952,27 @@ mod tests {
         let by_bbl = load_active_listings_by_bbl(&conn)?;
         assert_eq!(by_bbl["5005950015"].len(), 1);
 
-        // Empty refresh deactivates stale rows for that source
+        // Empty refresh deactivates stale rows for that source while preserving historical rent
         upsert_open_listings_for_source(&mut conn, "housing_connect", &[])?;
         assert!(load_active_listings_by_bbl(&conn)?.is_empty());
+        let inactive = load_inactive_listings_by_bldg(&conn)?;
+        assert_eq!(inactive["5005950015-01"][0].monthly_rent, Some(1450));
+
+        // Verify zip_rent_benchmarks roundtrip
+        upsert_zip_rent_benchmarks(
+            &mut conn,
+            &[ZipRentBenchmark {
+                zip: "10301".into(),
+                rent_studio: Some(1680),
+                rent_1br: Some(1890),
+                rent_2br: Some(2290),
+                rent_3br: Some(2880),
+                source: "HUD_SAFMR_2025".into(),
+                updated_at: "2026-12-02T00:00:00Z".into(),
+            }],
+        )?;
+        let zb = load_zip_rent_benchmarks(&conn)?;
+        assert_eq!(zb["10301"].rent_1br, Some(1890));
         Ok(())
     }
 }

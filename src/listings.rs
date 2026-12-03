@@ -6,16 +6,23 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
+use regex::Regex;
 use rusqlite::Connection;
 use serde::Deserialize;
 
 use crate::db;
-use crate::models::{Borough, GeocodeCacheEntry, OpenListing, ScrapeRun, parse_or_compose_bbl};
+use crate::models::{
+    Borough, GeocodeCacheEntry, OpenListing, ScrapeRun, ZipRentBenchmark, parse_or_compose_bbl,
+};
 
 const HC_LOTTERIES_URL: &str = "https://data.cityofnewyork.us/resource/vy5i-a666.json";
 const HC_BUILDINGS_URL: &str = "https://data.cityofnewyork.us/resource/nibs-na6y.json";
 const STUYTOWN_API_URL: &str = "https://units.stuytown.com/api/units?itemsOnPage=500";
 const BRODSKY_RENTALS_URL: &str = "https://brodsky.com/rentals";
+const ROCKROSE_AVAIL_URL: &str = "https://rockrose.com/availabilities/";
+const STONEHENGE_AVAIL_URL: &str = "https://www.stonehengenyc.com/apartments";
+const ZILLOW_ZORI_CSV_URL: &str =
+    "https://files.zillowstatic.com/research/public_csvs/zori/Zip_zori_uc_sfrcondomfr_sm_month.csv";
 const GEOSEARCH_URL: &str = "https://geosearch.planninglabs.nyc/v2/search";
 
 // ============================================================================
@@ -1124,6 +1131,507 @@ async fn geocode_with_cache(
 }
 
 // ============================================================================
+// Connector 4: Rockrose Development (`rockrose.com/availabilities/` SSR HTML)
+// ============================================================================
+
+struct RockroseSource;
+
+impl ListingSource for RockroseSource {
+    fn source_key(&self) -> &'static str {
+        "rockrose"
+    }
+
+    fn fetch_active<'a>(
+        &'a self,
+        client: &'a reqwest::Client,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<RawListing>>> + Send + 'a>> {
+        Box::pin(async move {
+            let html = client
+                .get(ROCKROSE_AVAIL_URL)
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await?;
+            Ok(parse_rockrose_html(&html))
+        })
+    }
+}
+
+pub(crate) fn parse_rockrose_html(html: &str) -> Vec<RawListing> {
+    let href_re =
+        Regex::new(r#"href="(https://rockrose\.com/listing/[^"]+)""#).expect("valid href regex");
+    let addr_re =
+        Regex::new(r#"(?s)<span class=['"]address['"]>(.*?)</span>"#).expect("valid addr regex");
+    let nbhd_re = Regex::new(r#"(?s)<span class=['"]neighborhood[^'"]*['"]>(.*?)</span>"#)
+        .expect("valid nbhd regex");
+    let price_re =
+        Regex::new(r#"(?s)<li class=['"]price['"]>(.*?)</li>"#).expect("valid price regex");
+    let size_re = Regex::new(r#"(?s)<li class=['"]size['"]>(.*?)</li>"#).expect("valid size regex");
+    let zip_re = Regex::new(r"\b(1[01][0-9]{3})\b").expect("valid zip regex");
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    for chunk in html.split("grid-card__card-content").skip(1) {
+        // Look at the card content (capped to 2000 bytes).
+        let card = &chunk[..chunk.len().min(2000)];
+        // Also find the listing URL immediately preceding this card by scanning back in `html`.
+        let card_offset = chunk.as_ptr() as usize - html.as_ptr() as usize;
+        let back_start = card_offset.saturating_sub(900);
+        let header_slice = &html[back_start..card_offset];
+        let url = href_re
+            .captures_iter(header_slice)
+            .last()
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_else(|| ROCKROSE_AVAIL_URL.to_string());
+
+        let spans: Vec<String> = addr_re
+            .captures_iter(card)
+            .filter_map(|c| c.get(1).map(|m| strip_html_tags(m.as_str())))
+            .collect();
+        if spans.is_empty() {
+            continue;
+        }
+        let full_addr = &spans[0];
+        let street_addr = full_addr.split(',').next().unwrap_or(full_addr).trim();
+        if street_addr.is_empty() {
+            continue;
+        }
+        let zip = zip_re
+            .captures(full_addr)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().to_string());
+        let boro = zip.as_deref().and_then(borough_from_zip).or_else(|| {
+            let up = full_addr.to_ascii_uppercase();
+            if up.contains("MANHATTAN") {
+                Some(1)
+            } else if up.contains("BROOKLYN") {
+                Some(3)
+            } else if up.contains("QUEENS") || up.contains("LONG ISLAND CITY") {
+                Some(4)
+            } else {
+                None
+            }
+        });
+
+        let unit = spans
+            .get(1)
+            .map(|u| u.trim().trim_start_matches('#').trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let rent = price_re
+            .captures(card)
+            .and_then(|c| c.get(1))
+            .and_then(|m| parse_usd_price(m.as_str()));
+        let size_text = size_re
+            .captures(card)
+            .and_then(|c| c.get(1))
+            .map(|m| strip_html_tags(m.as_str()));
+        let beds = size_text.as_deref().and_then(parse_bedrooms_text);
+        let nbhd = nbhd_re
+            .captures(card)
+            .and_then(|c| c.get(1))
+            .map(|m| strip_html_tags(m.as_str()))
+            .filter(|s| !s.is_empty());
+
+        let slug = url
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("unit");
+        let listing_id = format!(
+            "rr-{}-{}",
+            slug,
+            unit.as_deref().unwrap_or("x").to_ascii_lowercase()
+        );
+        if !seen.insert(listing_id.clone()) {
+            continue;
+        }
+
+        let mut parts = vec!["Rockrose Direct".to_string()];
+        if let Some(n) = nbhd {
+            parts.push(n);
+        }
+        if let Some(sz) = size_text.filter(|s| !s.is_empty()) {
+            parts.push(sz);
+        }
+
+        out.push(RawListing {
+            listing_id,
+            source: "rockrose".to_string(),
+            listing_type: "rental".to_string(),
+            direct_bbl: None,
+            hpd_building_id: None,
+            borough_hint: boro,
+            zip_hint: zip,
+            address: street_addr.to_string(),
+            unit,
+            bedrooms: beds,
+            monthly_rent: rent,
+            summary: Some(parts.join(" · ")),
+            url,
+            deadline: None,
+        });
+    }
+    out
+}
+
+// ============================================================================
+// Connector 5: Stonehenge NYC (`stonehengenyc.com/apartments` SSR HTML)
+// ============================================================================
+
+struct StonehengeSource;
+
+impl ListingSource for StonehengeSource {
+    fn source_key(&self) -> &'static str {
+        "stonehenge"
+    }
+
+    fn fetch_active<'a>(
+        &'a self,
+        client: &'a reqwest::Client,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<RawListing>>> + Send + 'a>> {
+        Box::pin(async move {
+            let html = client
+                .get(STONEHENGE_AVAIL_URL)
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await?;
+            Ok(parse_stonehenge_html(&html))
+        })
+    }
+}
+
+pub(crate) fn parse_stonehenge_html(html: &str) -> Vec<RawListing> {
+    let href_re =
+        Regex::new(r#"href="(/apartments/[a-zA-Z0-9\-_]+)""#).expect("valid sh href regex");
+    let nbhd_re = Regex::new(r#"(?s)fs-cmsfilter-field="Neighborhood"[^>]*>(.*?)</div>"#)
+        .expect("valid sh nbhd regex");
+    let unit_re =
+        Regex::new(r#"(?s)<h4[^>]*text-size-medium[^>]*>(.*?)</h4>"#).expect("valid sh unit regex");
+    let addr_re = Regex::new(
+        r#"(?s)<div class="text-color-secondary text-size-small cards-text">(.*?)</div>"#,
+    )
+    .expect("valid sh addr regex");
+    let bed_re = Regex::new(r#"(?s)fs-cmsfilter-field="Bedroom"[^>]*>(.*?)</div>"#)
+        .expect("valid sh bed regex");
+    let price_re = Regex::new(r#"(?s)fs-cmsfilter-field="Price"[^>]*>(.*?)</h4>"#)
+        .expect("valid sh price regex");
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    for chunk in html.split("padding-xsmall w-inline-block").skip(1) {
+        let card = &chunk[..chunk.len().min(3200)];
+        let card_offset = chunk.as_ptr() as usize - html.as_ptr() as usize;
+        let back_start = card_offset.saturating_sub(260);
+        let header_slice = &html[back_start..card_offset];
+
+        let Some(rel_url) = href_re
+            .captures_iter(header_slice)
+            .last()
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().to_string())
+        else {
+            continue;
+        };
+        let slug = rel_url.trim_start_matches("/apartments/");
+        if slug.is_empty() || !seen.insert(slug.to_string()) {
+            continue;
+        }
+
+        let Some(addr) = addr_re
+            .captures(card)
+            .and_then(|c| c.get(1))
+            .map(|m| strip_html_tags(m.as_str()))
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+
+        let unit = unit_re
+            .captures(card)
+            .and_then(|c| c.get(1))
+            .map(|m| strip_html_tags(m.as_str()))
+            .filter(|s| !s.is_empty());
+        let nbhd = nbhd_re
+            .captures(card)
+            .and_then(|c| c.get(1))
+            .map(|m| strip_html_tags(m.as_str()))
+            .filter(|s| !s.is_empty());
+        let bed_text = bed_re
+            .captures(card)
+            .and_then(|c| c.get(1))
+            .map(|m| strip_html_tags(m.as_str()));
+        let beds = bed_text.as_deref().and_then(parse_bedrooms_text);
+        let rent = price_re
+            .captures(card)
+            .and_then(|c| c.get(1))
+            .and_then(|m| parse_usd_price(m.as_str()));
+
+        let boro = nbhd.as_deref().map(|n| {
+            let up = n.to_ascii_uppercase();
+            if up.contains("LONG ISLAND CITY") || up.contains("QUEENS") || up.contains("ASTORIA") {
+                4
+            } else if up.contains("BROOKLYN") {
+                3
+            } else {
+                1
+            }
+        });
+
+        let mut parts = vec!["Stonehenge Direct".to_string()];
+        if let Some(n) = nbhd {
+            parts.push(n);
+        }
+        if let Some(bt) = bed_text.filter(|s| !s.is_empty()) {
+            parts.push(bt);
+        }
+
+        out.push(RawListing {
+            listing_id: format!("sh-{slug}"),
+            source: "stonehenge".to_string(),
+            listing_type: "rental".to_string(),
+            direct_bbl: None,
+            hpd_building_id: None,
+            borough_hint: boro.or(Some(1)),
+            zip_hint: None,
+            address: addr,
+            unit,
+            bedrooms: beds,
+            monthly_rent: rent,
+            summary: Some(parts.join(" · ")),
+            url: format!("https://www.stonehengenyc.com{rel_url}"),
+            deadline: None,
+        });
+    }
+    out
+}
+
+fn strip_html_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                out.push(' ');
+            }
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace("&amp;", "&")
+        .replace("&nbsp;", " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn parse_usd_price(raw: &str) -> Option<u32> {
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    let v: u32 = digits.parse().ok()?;
+    if (300..=50_000).contains(&v) {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+fn parse_bedrooms_text(raw: &str) -> Option<f32> {
+    let up = raw.trim().to_ascii_uppercase();
+    if up.contains("STUDIO") || up == "0" {
+        return Some(0.0);
+    }
+    for tok in up.split(|c: char| !c.is_ascii_digit() && c != '.') {
+        if let Ok(v) = tok.parse::<f32>()
+            && (0.0..=6.0).contains(&v)
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+
+// ============================================================================
+// Official NYC ZIP Rent Benchmarks (Zillow Research ZORI Public CSV)
+// ============================================================================
+
+fn sync_zip_rent_benchmarks(
+    conn: &mut Connection,
+    client: &reqwest::Client,
+    rt: &tokio::runtime::Runtime,
+) -> Result<(usize, usize)> {
+    let st = Instant::now();
+    let csv_text = rt.block_on(async {
+        client
+            .get(ZILLOW_ZORI_CSV_URL)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await
+    })?;
+
+    let (zori_map, latest_month) = parse_zori_ny_csv(&csv_text)?;
+    let now = Utc::now().to_rfc3339();
+
+    // Load all distinct 5-digit ZIPs present in our rent-stabilized `buildings` table.
+    let mut db_zips: Vec<(String, u8)> = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT zipcode, borough FROM buildings WHERE length(zipcode) = 5 GROUP BY zipcode",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u8>(1)?)))?;
+        for r in rows {
+            db_zips.push(r?);
+        }
+    }
+
+    // Compute per-borough median ZORI for fallback on the ~24 low-density ZIPs absent from ZORI.
+    let mut boro_vals: HashMap<u8, Vec<u32>> = HashMap::new();
+    for (zip, boro) in &db_zips {
+        if let Some(&v) = zori_map.get(zip) {
+            boro_vals.entry(*boro).or_default().push(v);
+        }
+    }
+    let mut boro_median: HashMap<u8, u32> = HashMap::new();
+    for (boro, mut vals) in boro_vals {
+        vals.sort_unstable();
+        if !vals.is_empty() {
+            boro_median.insert(boro, vals[vals.len() / 2]);
+        }
+    }
+
+    let mut benchmarks: Vec<ZipRentBenchmark> = Vec::with_capacity(zori_map.len() + 32);
+    let mut seen_zips = HashSet::new();
+    let mut direct_rs_zips = 0usize;
+
+    let src_direct = format!("zillow_zori_{latest_month}");
+    let src_fallback = format!("zillow_zori_boro_median_{latest_month}");
+
+    for (zip, boro) in &db_zips {
+        seen_zips.insert(zip.clone());
+        if let Some(&zori) = zori_map.get(zip) {
+            direct_rs_zips += 1;
+            benchmarks.push(make_zip_benchmark(zip, zori, &src_direct, &now));
+        } else if let Some(&med) = boro_median.get(boro) {
+            benchmarks.push(make_zip_benchmark(zip, med, &src_fallback, &now));
+        }
+    }
+
+    // Also store any other NY ZIPs from ZORI for completeness.
+    for (zip, &zori) in &zori_map {
+        if seen_zips.insert(zip.clone()) {
+            benchmarks.push(make_zip_benchmark(zip, zori, &src_direct, &now));
+        }
+    }
+
+    db::upsert_zip_rent_benchmarks(conn, &benchmarks)?;
+    db::record_scrape_run(
+        conn,
+        &ScrapeRun {
+            run_key: "zip_rent_benchmarks".to_string(),
+            source_url: ZILLOW_ZORI_CSV_URL.to_string(),
+            sha256: None,
+            row_count: benchmarks.len() as u64,
+            status: "ok".to_string(),
+            finished_at: now,
+            notes: Some(format!(
+                "latest={latest_month}, rs_zips_direct={direct_rs_zips}/{}, total_zips={}",
+                db_zips.len(),
+                benchmarks.len()
+            )),
+        },
+    )?;
+
+    println!(
+        "  [zip_rent_benchmarks] Zillow ZORI ({latest_month}): {direct_rs_zips}/{} RS ZIPs direct + {} boro-median fallback = 100% RS coverage in {:.2}s",
+        db_zips.len(),
+        db_zips.len().saturating_sub(direct_rs_zips),
+        st.elapsed().as_secs_f64()
+    );
+    Ok((direct_rs_zips, db_zips.len()))
+}
+
+fn make_zip_benchmark(zip: &str, zori: u32, source: &str, updated_at: &str) -> ZipRentBenchmark {
+    let f = f64::from(zori);
+    ZipRentBenchmark {
+        zip: zip.to_string(),
+        rent_studio: Some((f * 0.80).round() as u32),
+        rent_1br: Some((f * 0.90).round() as u32),
+        rent_2br: Some((f * 1.15).round() as u32),
+        rent_3br: Some((f * 1.40).round() as u32),
+        source: source.to_string(),
+        updated_at: updated_at.to_string(),
+    }
+}
+
+pub(crate) fn parse_zori_ny_csv(csv_text: &str) -> Result<(HashMap<String, u32>, String)> {
+    let mut rdr = csv::ReaderBuilder::new()
+        .flexible(true)
+        .from_reader(csv_text.as_bytes());
+    let headers = rdr.headers()?.clone();
+
+    let i_zip = headers
+        .iter()
+        .position(|h| h == "RegionName")
+        .ok_or_else(|| anyhow!("ZORI CSV missing RegionName column"))?;
+    let i_state = headers
+        .iter()
+        .position(|h| h == "State")
+        .ok_or_else(|| anyhow!("ZORI CSV missing State column"))?;
+
+    // Collect the last 6 monthly date columns (`YYYY-MM-DD`) in reverse order (newest first).
+    let mut date_cols: Vec<(usize, String)> = headers
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| h.len() == 10 && h.starts_with("202"))
+        .map(|(i, h)| (i, h.to_string()))
+        .collect();
+    let latest_month = date_cols
+        .last()
+        .map(|(_, s)| s.clone())
+        .unwrap_or_else(|| "2026".to_string());
+    date_cols.reverse();
+    date_cols.truncate(6);
+
+    let mut out = HashMap::new();
+    for rec in rdr.records().flatten() {
+        if rec.get(i_state) != Some("NY") {
+            continue;
+        }
+        let Some(raw_zip) = rec.get(i_zip).map(str::trim) else {
+            continue;
+        };
+        let zip = if raw_zip.len() < 5 {
+            format!("{raw_zip:0>5}")
+        } else {
+            raw_zip.to_string()
+        };
+        if zip.len() != 5 || !zip.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        for &(ci, _) in &date_cols {
+            if let Some(val_s) = rec.get(ci).map(str::trim).filter(|s| !s.is_empty())
+                && let Ok(v) = val_s.parse::<f64>()
+                && v.is_finite()
+                && (500.0..=25_000.0).contains(&v)
+            {
+                out.insert(zip, v.round() as u32);
+                break;
+            }
+        }
+    }
+    Ok((out, latest_month))
+}
+
+// ============================================================================
 // Orchestrator: `sync_listings`
 // ============================================================================
 
@@ -1146,16 +1654,40 @@ pub fn sync_listings(db_path: &Path, _force: bool) -> Result<()> {
         .context("failed to build tokio runtime")?;
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(60))
         .connect_timeout(Duration::from_secs(15))
-        .user_agent("RentStableNYC/0.2 (+https://github.com/girnarholdings/RentStable.NYC)")
+        .user_agent("RentStableNYC/0.3 (+https://github.com/girnarholdings/RentStable.NYC)")
         .build()
         .context("failed to build HTTP client")?;
+
+    // Backfill PLUTO lat/lon + NYC neighborhood on `bbl_lots` if missing.
+    let missing_geo: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM bbl_lots WHERE lat IS NULL OR neighborhood IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if missing_geo > 500 {
+        println!(
+            "  [pluto_geo] {missing_geo} lots missing lat/lon/neighborhood; running PLUTO geo backfill..."
+        );
+        if let Err(e) = crate::hpd::backfill_pluto_geo(&mut conn, &client, &rt) {
+            eprintln!("  [pluto_geo] warning: backfill failed ({e})");
+        }
+    }
+
+    // Refresh official NYC ZIP rent benchmarks (Zillow Research ZORI public CSV).
+    if let Err(e) = sync_zip_rent_benchmarks(&mut conn, &client, &rt) {
+        eprintln!("  [zip_rent_benchmarks] warning: fetch failed ({e})");
+    }
 
     let sources: Vec<Box<dyn ListingSource>> = vec![
         Box::new(HousingConnectSource),
         Box::new(StuyTownSource),
         Box::new(BrodskySource),
+        Box::new(RockroseSource),
+        Box::new(StonehengeSource),
     ];
 
     // Fetch all Tier 1 sources concurrently via tokio.
@@ -1496,5 +2028,79 @@ mod tests {
         assert_eq!(out[0].listing_id, "hc-7663-99");
         assert_eq!(out[0].direct_bbl.as_deref(), Some("2028790190"));
         assert_eq!(out[0].deadline.as_deref(), Some("2026-12-18"));
+    }
+
+    #[test]
+    fn test_rockrose_html_parser() {
+        let html = r#"
+            <header><a href="https://rockrose.com/listing/618-3/">img</a></header>
+            <div class="grid-card__card-content">
+                <div class="address-wrapper">
+                    <span class='address'>410 W 53rd Street,<br>Manhattan, NY 10019</span>
+                    <span class='address'>#618</span>
+                    <span class='neighborhood text-gray'>Midtown West</span>
+                </div>
+                <ul>
+                    <li class='price'>$3,830</li>
+                    <li class='size'>Studio, 1 Bath</li>
+                </ul>
+            </div>
+        "#;
+        let out = parse_rockrose_html(html);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].address, "410 W 53rd Street");
+        assert_eq!(out[0].unit.as_deref(), Some("618"));
+        assert_eq!(out[0].monthly_rent, Some(3830));
+        assert_eq!(out[0].bedrooms, Some(0.0));
+        assert_eq!(out[0].borough_hint, Some(1));
+        assert_eq!(out[0].url, "https://rockrose.com/listing/618-3/");
+    }
+
+    #[test]
+    fn test_stonehenge_html_parser() {
+        let html = r#"
+            <a title="Stonehenge 61 - N-02C" href="/apartments/1143scnd-n-02c" class="padding-xsmall w-inline-block">
+                <div fs-cmsfilter-field="Neighborhood" class="cards-text">Upper East Side</div>
+                <h4 fs-cmsfilter-field="building" class="heading-style-h4">Stonehenge 61</h4>
+                <h4 class="heading-style-h4 text-color-secondary text-size-medium">N-02C</h4>
+                <div class="text-color-secondary text-size-small cards-text">252 East 61st Street</div>
+                <div fs-cmsfilter-field="Bedroom" class="text-size-small">1 BR</div>
+                <h4 wfu-format="usd" fs-cmsfilter-field="Price" class="card-price">3895</h4>
+            </a>
+        "#;
+        let out = parse_stonehenge_html(html);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].address, "252 East 61st Street");
+        assert_eq!(out[0].unit.as_deref(), Some("N-02C"));
+        assert_eq!(out[0].monthly_rent, Some(3895));
+        assert_eq!(out[0].bedrooms, Some(1.0));
+        assert_eq!(
+            out[0].url,
+            "https://www.stonehengenyc.com/apartments/1143scnd-n-02c"
+        );
+    }
+
+    #[test]
+    fn test_zori_csv_parser_and_neighborhoods() {
+        let csv = "RegionID,SizeRank,RegionName,RegionType,StateName,State,City,Metro,CountyName,2026-09-30,2026-10-31\n\
+                   61623,1,10009,zip,NY,NY,New York,New York,New York,4700.5,4742.2\n\
+                   99999,2,90210,zip,CA,CA,Beverly Hills,LA,LA,5000,5100\n";
+        let (map, latest) = parse_zori_ny_csv(csv).unwrap();
+        assert_eq!(latest, "2026-10-31");
+        assert_eq!(map.get("10009"), Some(&4742));
+        assert!(!map.contains_key("90210"));
+
+        assert_eq!(
+            crate::hpd::derive_nyc_neighborhood(1, "10012", Some(40.722), Some(-73.996)),
+            "Little Italy / Nolita"
+        );
+        assert_eq!(
+            crate::hpd::derive_nyc_neighborhood(1, "10014", Some(40.733), Some(-74.003)),
+            "West Village"
+        );
+        assert_eq!(
+            crate::hpd::derive_nyc_neighborhood(3, "11211", Some(40.714), Some(-73.957)),
+            "Williamsburg"
+        );
     }
 }
