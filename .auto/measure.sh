@@ -41,6 +41,7 @@ total_rows = 0
 rent_cov = 0
 geo_cov = 0
 nbhd_cov = 0
+subway_cov = 0
 for name in boros:
     raw = open(os.path.join(data_dir, name), "rb").read()
     comp = brotli.compress(raw, quality=6)
@@ -57,6 +58,8 @@ for name in boros:
                 nbhd_cov += 1
             if r[18] != 0 and r[19] != 0:
                 geo_cov += 1
+        if len(r) >= 22 and r[21] != 0:
+            subway_cov += 1
 
 meta_raw = open(os.path.join(data_dir, "meta.json"), "rb").read()
 meta_br = len(brotli.compress(meta_raw, quality=6))
@@ -86,4 +89,5 @@ print(f"METRIC buildings_with_listings={meta.get('totals', {}).get('buildings_wi
 print(f"METRIC rent_coverage_pct={pct(rent_cov)}")
 print(f"METRIC geo_coverage_pct={pct(geo_cov)}")
 print(f"METRIC nbhd_coverage_pct={pct(nbhd_cov)}")
+print(f"METRIC subway_coverage_pct={pct(subway_cov)}")
 PY
