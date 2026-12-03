@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>RentStable.NYC — NYC Rent-Stabilized Building Livability Index</title>
+  <meta name="description" content="RentStable.NYC grades all 51,578 NYC rent-stabilized buildings 0–100 (A–F) across all 5 boroughs by neighborhood, landmark proximity, rent range, open listings, and official DHCR & HPD records.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://rentstable.nyc/">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
+  <meta property="og:site_name" content="RentStable.NYC">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://rentstable.nyc/">
+  <meta property="og:title" content="RentStable.NYC — NYC Rent-Stabilized Building Livability Index">
+  <meta property="og:description" content="Livability grades (0–100, A–F), rent ranges, neighborhood & landmark proximity, and live open listings for all 51,578 NYC rent-stabilized buildings.">
+  <meta property="og:image" content="https://rentstable.nyc/og-card.svg">
+  <meta property="og:image:type" content="image/svg+xml">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="RentStable.NYC overview showing 51,578 NYC rent-stabilized buildings, 1,572,209 estimated units, citywide median score 70.3 out of 100, and A through F grade distribution.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="RentStable.NYC — NYC Rent-Stabilized Building Livability Index">
+  <meta name="twitter:description" content="Search 51,578 NYC rent-stabilized buildings by neighborhood, landmark walk time, rent range, open listings, and HPD livability scores.">
+  <meta name="twitter:image" content="https://rentstable.nyc/og-card.svg">
+  <meta name="twitter:image:alt" content="RentStable.NYC overview showing 51,578 NYC rent-stabilized buildings, 1,572,209 estimated units, and citywide A through F grade distribution.">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="manifest" href="./site.webmanifest">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebApplication",
+          "name": "RentStable.NYC",
+          "alternateName": "NYC Rent-Stabilized Building Livability Index",
+          "url": "https://rentstable.nyc/",
+          "applicationCategory": "PublicDataApplication",
+          "operatingSystem": "Any",
+          "inLanguage": "en-US",
+          "isAccessibleForFree": true,
+          "description": "Searchable civic housing ledger grading all 51,578 New York City rent-stabilized buildings 0–100 (A–F) with neighborhood grouping, landmark walking distances, rent ranges, open listings, and official NYS DHCR & NYC HPD records."
+        },
+        {
+          "@type": "Dataset",
+          "name": "RentStable.NYC — 2025 NYC Rent-Stabilized Building Livability Dataset",
+          "url": "https://rentstable.nyc/",
+          "description": "Five-borough index of 51,578 NYC rent-stabilized buildings across 48,021 tax lots (BBLs) linked to 493,732 reported apartment units, neighborhood/landmark coordinates, rent benchmarks, and 8.1M+ HPD filings.",
+          "inLanguage": "en-US",
+          "isAccessibleForFree": true,
+          "spatialCoverage": {
+            "@type": "Place",
+            "name": "New York City, NY, USA"
+          },
+          "temporalCoverage": "2020/2026",
+          "keywords": [
+            "NYC rent stabilized buildings",
+            "DHCR rent stabilization list",
+            "NYC HPD violations",
+            "NYC apartment livability grades",
+            "NYC rent stabilized near landmarks"
+          ],
+          "distribution": [
+            {
+              "@type": "DataDownload",
+              "encodingFormat": "application/json",
+              "contentUrl": "https://rentstable.nyc/data/meta.json"
+            }
+          ]
+        }
+      ]
+    }
+  </script>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('nyc-rs-theme');
+        if (saved === 'dark' || saved === 'light') {
+          document.documentElement.setAttribute('data-theme', saved);
+        } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./vendor/leaflet.min.css?v=1.0.0">
+  <link rel="stylesheet" href="./styles.css?v=1.0.0">
+</head>
+<body>
+  <a class="skip-link" href="#workspace-main">Skip to apartment map</a>
+
+  <div class="app-shell" id="app-shell" data-view="map">
+    <!-- Slim Map-First Single-Row Top Bar -->
+    <header class="site-topbar" id="site-topbar">
+      <div class="topbar-row">
+        <div class="brand-block">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 21V8l8-4 8 4v13"/>
+              <path d="M9 21v-5h6v5"/>
+              <path d="M9 11h1M14 11h1M9 14h1M14 14h1"/>
+            </svg>
+          </div>
+          <h1 class="site-title">RentStable.NYC</h1>
+        </div>
+
+        <!-- Search + Ask AI -->
+        <div class="search-combo">
+          <div class="search-field">
+            <label for="search-input" class="sr-only">Search street address, neighborhood, ZIP, BBL, or ask in plain English</label>
+            <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input
+              type="search"
+              id="search-input"
+              class="search-input"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Address, ZIP, or “clean near union sq under $3500”…"
+              aria-describedby="search-hint"
+            >
+            <kbd id="search-hint" class="kbd-hint" aria-hidden="true">/</kbd>
+            <button type="button" id="search-clear" class="search-clear-btn" aria-label="Clear search query" hidden>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
+          <button type="button" id="ask-ai-btn" class="ask-ai-btn" aria-label="Parse natural-language search with AI">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/>
+            </svg>
+            <span id="ask-ai-label">Ask AI</span>
+          </button>
+        </div>
+
+        <!-- Quick Rail: Available Now + Filters + Boroughs (single scrollable strip on mobile) -->
+        <div class="topbar-quick-rail">
+          <nav class="borough-nav" aria-label="Select borough">
+            <div class="borough-pills" id="borough-pills" role="group" aria-label="Borough filter">
+              <button type="button" class="boro-tab" data-boro="mn" aria-pressed="true" title="Manhattan">MN</button>
+              <button type="button" class="boro-tab" data-boro="bk" aria-pressed="false" title="Brooklyn">BK</button>
+              <button type="button" class="boro-tab" data-boro="bx" aria-pressed="false" title="Bronx">BX</button>
+              <button type="button" class="boro-tab" data-boro="qn" aria-pressed="false" title="Queens">QN</button>
+              <button type="button" class="boro-tab" data-boro="si" aria-pressed="false" title="Staten Island">SI</button>
+              <button type="button" class="boro-tab" data-boro="all" aria-pressed="false" title="All NYC">All</button>
+            </div>
+          </nav>
+
+          <button
+            type="button"
+            id="available-now-btn"
+            class="toggle-btn toggle-open-listings"
+            data-filter="open_listings"
+            aria-pressed="false"
+            title="Green pins = apartments with active open listings. Uncheck to view all rent-stabilized buildings with est. rent (grey pins)."
+          >
+            <span class="open-dot" aria-hidden="true"></span>
+            <span class="avail-label">Available Now</span>
+            <span id="open-listings-chip-count" class="toggle-count tabular">–</span>
+          </button>
+
+          <button
+            type="button"
+            id="filters-toggle-btn"
+            class="filters-toggle-btn"
+            aria-expanded="false"
+            aria-controls="filters-panel"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="4" y1="6" x2="20" y2="6"/>
+              <line x1="4" y1="12" x2="20" y2="12"/>
+              <line x1="4" y1="18" x2="20" y2="18"/>
+              <circle cx="8" cy="6" r="2" fill="var(--surface)"/>
+              <circle cx="16" cy="12" r="2" fill="var(--surface)"/>
+              <circle cx="10" cy="18" r="2" fill="var(--surface)"/>
+            </svg>
+            <span>Filters</span>
+            <span id="filters-active-badge" class="filters-badge tabular" hidden>0</span>
+          </button>
+        </div>
+
+        <!-- View Mode + Theme -->
+        <div class="topbar-right">
+          <div class="view-toggle" id="view-toggle" role="group" aria-label="Results view mode">
+            <button type="button" class="view-toggle-btn" data-view="map" aria-pressed="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+              <span>Map</span>
+            </button>
+            <button type="button" class="view-toggle-btn" data-view="list" aria-pressed="false">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+              <span>List</span>
+            </button>
+          </div>
+
+          <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle dark mode" aria-pressed="false">
+            <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+            </svg>
+            <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Collapsible Filters Tray (Collapsed by default so map owns ~93% of viewport) -->
+      <section id="filters-panel" class="filters-panel" aria-label="Building filters" hidden>
+        <div class="filters-panel-inner">
+          <div class="filters-grid">
+            <!-- 1. Availability -->
+            <div class="filter-section">
+              <div class="filter-section-head">
+                <span class="filter-section-label">Availability</span>
+              </div>
+              <div class="avail-segment" role="group" aria-label="Filter by availability">
+                <button type="button" class="avail-seg-btn" data-avail-mode="all" aria-pressed="true">
+                  <span>All Buildings</span>
+                  <span id="avail-all-count" class="seg-count tabular">–</span>
+                </button>
+                <button type="button" class="avail-seg-btn avail-seg-live" data-avail-mode="live" aria-pressed="false">
+                  <span class="open-dot" aria-hidden="true"></span>
+                  <span>Available to Rent Now</span>
+                  <span id="avail-live-count" class="seg-count tabular">–</span>
+                </button>
+              </div>
+              <p class="filter-help">Green pins = apartments with active open listings · Grey pins = all rent-stabilized buildings with est. rent</p>
+            </div>
+
+            <!-- 2. Est. Monthly Rent -->
+            <div class="filter-section">
+              <div class="filter-section-head">
+                <span class="filter-section-label">Est. Monthly Rent</span>
+                <span id="rent-range-readout" class="rent-range-readout tabular">Any Rent</span>
+              </div>
+              <div class="rent-range-box" role="group" aria-label="Filter by estimated monthly rent">
+                <div class="dual-slider">
+                  <div class="dual-slider-track" aria-hidden="true">
+                    <div id="rent-slider-fill" class="dual-slider-fill"></div>
+                  </div>
+                  <label for="rent-min-range" class="sr-only">Minimum monthly rent</label>
+                  <input type="range" id="rent-min-range" class="dual-range-input" min="1000" max="8000" step="100" value="1000">
+                  <label for="rent-max-range" class="sr-only">Maximum monthly rent</label>
+                  <input type="range" id="rent-max-range" class="dual-range-input" min="1000" max="8000" step="100" value="8000">
+                </div>
+                <div class="rent-axis tabular" aria-hidden="true">
+                  <span>$1k</span>
+                  <span>$3k</span>
+                  <span>$5k</span>
+                  <span>$8k+</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. Building Health Grade -->
+            <div class="filter-section">
+              <div class="filter-section-head">
+                <span class="filter-section-label">Building Health Grade</span>
+                <span class="filter-help-inline">A = Clean · F = Severe</span>
+              </div>
+              <div class="filter-group grade-segment-group" role="group" aria-label="Filter by letter grade">
+                <button type="button" class="toggle-btn toggle-grade toggle-grade-a" data-grade="A" aria-pressed="false">A</button>
+                <button type="button" class="toggle-btn toggle-grade toggle-grade-b" data-grade="B" aria-pressed="false">B</button>
+                <button type="button" class="toggle-btn toggle-grade toggle-grade-c" data-grade="C" aria-pressed="false">C</button>
+                <button type="button" class="toggle-btn toggle-grade toggle-grade-d" data-grade="D" aria-pressed="false">D</button>
+                <button type="button" class="toggle-btn toggle-grade toggle-grade-f" data-grade="F" aria-pressed="false">F</button>
+                <button type="button" id="top-rated-btn" class="toggle-btn top-rated-btn" aria-pressed="false">
+                  <span id="top-rated-label">Top Rated</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 4. Dealbreakers & Programs -->
+            <div class="filter-section">
+              <div class="filter-section-head">
+                <span class="filter-section-label">Dealbreakers &amp; Programs</span>
+              </div>
+              <div class="filter-group" role="group" aria-label="Filter by building conditions and tax programs">
+                <button type="button" class="toggle-btn" data-filter="no_heat" aria-pressed="false">No Heat Issues</button>
+                <button type="button" class="toggle-btn" data-filter="no_pests" aria-pressed="false">No Rats / Pests</button>
+                <button type="button" class="toggle-btn" data-filter="zero_class_c" aria-pressed="false">No Open Emergencies</button>
+                <button type="button" class="toggle-btn" data-filter="is_421a" aria-pressed="false">421-a</button>
+                <button type="button" class="toggle-btn" data-filter="is_j51" aria-pressed="false">J-51</button>
+                <button type="button" class="toggle-btn" data-filter="multi_bldg" aria-pressed="false">Multi-Lot</button>
+              </div>
+            </div>
+
+            <!-- 5. MTA Subway Lines -->
+            <div class="filter-section filter-section-wide">
+              <div class="filter-section-head">
+                <span class="filter-section-label">Subway Lines</span>
+                <span id="subway-filter-readout" class="filter-help-inline">Filter buildings near an MTA station</span>
+              </div>
+              <div class="subway-filter-bar" id="subway-filter-bar" role="group" aria-label="Filter by NYC subway lines">
+                <div class="subway-trunk" aria-label="1 2 3 lines">
+                  <button type="button" class="subway-filter-btn" data-subway="1" aria-pressed="false" aria-label="1 train"><span class="mta-bullet mta-red" aria-hidden="true">1</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="2" aria-pressed="false" aria-label="2 train"><span class="mta-bullet mta-red" aria-hidden="true">2</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="3" aria-pressed="false" aria-label="3 train"><span class="mta-bullet mta-red" aria-hidden="true">3</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="4 5 6 lines">
+                  <button type="button" class="subway-filter-btn" data-subway="4" aria-pressed="false" aria-label="4 train"><span class="mta-bullet mta-green" aria-hidden="true">4</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="5" aria-pressed="false" aria-label="5 train"><span class="mta-bullet mta-green" aria-hidden="true">5</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="6" aria-pressed="false" aria-label="6 train"><span class="mta-bullet mta-green" aria-hidden="true">6</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="7 line">
+                  <button type="button" class="subway-filter-btn" data-subway="7" aria-pressed="false" aria-label="7 train"><span class="mta-bullet mta-purple" aria-hidden="true">7</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="A C E lines">
+                  <button type="button" class="subway-filter-btn" data-subway="A" aria-pressed="false" aria-label="A train"><span class="mta-bullet mta-blue" aria-hidden="true">A</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="C" aria-pressed="false" aria-label="C train"><span class="mta-bullet mta-blue" aria-hidden="true">C</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="E" aria-pressed="false" aria-label="E train"><span class="mta-bullet mta-blue" aria-hidden="true">E</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="B D F M lines">
+                  <button type="button" class="subway-filter-btn" data-subway="B" aria-pressed="false" aria-label="B train"><span class="mta-bullet mta-orange" aria-hidden="true">B</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="D" aria-pressed="false" aria-label="D train"><span class="mta-bullet mta-orange" aria-hidden="true">D</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="F" aria-pressed="false" aria-label="F train"><span class="mta-bullet mta-orange" aria-hidden="true">F</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="M" aria-pressed="false" aria-label="M train"><span class="mta-bullet mta-orange" aria-hidden="true">M</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="G line">
+                  <button type="button" class="subway-filter-btn" data-subway="G" aria-pressed="false" aria-label="G train"><span class="mta-bullet mta-lime" aria-hidden="true">G</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="J Z lines">
+                  <button type="button" class="subway-filter-btn" data-subway="J" aria-pressed="false" aria-label="J train"><span class="mta-bullet mta-brown" aria-hidden="true">J</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="Z" aria-pressed="false" aria-label="Z train"><span class="mta-bullet mta-brown" aria-hidden="true">Z</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="L line">
+                  <button type="button" class="subway-filter-btn" data-subway="L" aria-pressed="false" aria-label="L train"><span class="mta-bullet mta-silver" aria-hidden="true">L</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="N Q R W lines">
+                  <button type="button" class="subway-filter-btn" data-subway="N" aria-pressed="false" aria-label="N train"><span class="mta-bullet mta-yellow" aria-hidden="true">N</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="Q" aria-pressed="false" aria-label="Q train"><span class="mta-bullet mta-yellow" aria-hidden="true">Q</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="R" aria-pressed="false" aria-label="R train"><span class="mta-bullet mta-yellow" aria-hidden="true">R</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="W" aria-pressed="false" aria-label="W train"><span class="mta-bullet mta-yellow" aria-hidden="true">W</span></button>
+                </div>
+                <div class="subway-trunk" aria-label="Shuttle and Staten Island Railway">
+                  <button type="button" class="subway-filter-btn" data-subway="S" aria-pressed="false" aria-label="S shuttle"><span class="mta-bullet mta-gray" aria-hidden="true">S</span></button>
+                  <button type="button" class="subway-filter-btn" data-subway="SIR" aria-pressed="false" aria-label="Staten Island Railway"><span class="mta-bullet mta-blue mta-sir" aria-hidden="true">SIR</span></button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 6. Location & List Order -->
+            <div class="filter-section filter-section-wide">
+              <div class="filter-section-head">
+                <span class="filter-section-label">Location &amp; List Order</span>
+              </div>
+              <div class="location-controls">
+                <div class="select-field">
+                  <label for="neighborhood-select" class="sr-only">Filter by neighborhood</label>
+                  <select id="neighborhood-select" class="control-select" aria-label="Filter by neighborhood">
+                    <option value="">All Neighborhoods</option>
+                  </select>
+                </div>
+
+                <div class="select-field">
+                  <label for="landmark-select" class="sr-only">Filter near NYC landmark</label>
+                  <select id="landmark-select" class="control-select" aria-label="Filter near NYC landmark">
+                    <option value="">Near Landmark</option>
+                  </select>
+                </div>
+
+                <div id="radius-field" class="select-field radius-field" hidden>
+                  <label for="radius-select" class="sr-only">Walking radius from landmark</label>
+                  <select id="radius-select" class="control-select" aria-label="Walking radius from landmark">
+                    <option value="0.25">Within 0.25 mi (~5m walk)</option>
+                    <option value="0.5" selected>Within 0.5 mi (~10m walk)</option>
+                    <option value="1">Within 1.0 mi (~20m walk)</option>
+                  </select>
+                </div>
+
+                <div class="select-field">
+                  <label for="sort-select" class="sr-only">Sort buildings in list view</label>
+                  <select id="sort-select" class="control-select" aria-label="Sort buildings">
+                    <option value="score_desc">Sort: Best Grade</option>
+                    <option value="score_asc">Sort: Worst Grade</option>
+                    <option value="rent_asc">Sort: Lowest Rent</option>
+                    <option value="distance_asc" id="sort-opt-distance" hidden>Sort: Nearest Landmark</option>
+                    <option value="units_desc">Sort: Most Units</option>
+                    <option value="class_c_desc">Sort: Most Open Emergencies</option>
+                    <option value="address_asc">Sort: Address A–Z</option>
+                  </select>
+                </div>
+
+                <button type="button" id="group-nbhd-btn" class="toggle-btn" aria-pressed="false">Group by Neighborhood</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="filters-panel-footer">
+            <div class="filters-footer-meta">
+              <span id="filters-summary-line" class="filters-summary-line tabular">Loading…</span>
+              <span id="header-freshness" class="freshness-caption tabular" aria-live="polite">Loading index…</span>
+            </div>
+            <div class="filters-footer-actions">
+              <button type="button" id="clear-filters-btn" class="clear-filters-btn" hidden>Reset all</button>
+              <button type="button" id="filters-done-btn" class="primary-btn filters-done-btn">Done</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Dismissible 1-Line AI Filter Status Strip -->
+      <div id="ai-status-bar" class="ai-status-bar" role="status" aria-live="polite" hidden>
+        <span id="ai-status-text" class="ai-status-text"></span>
+        <button type="button" id="ai-status-reset" class="ai-status-reset">Reset</button>
+      </div>
+    </header>
+
+    <div id="filters-backdrop" class="filters-backdrop" aria-hidden="true" hidden></div>
+
+    <main id="workspace-main" class="workspace-main">
+      <!-- Full-Screen Map View Container (Default View) -->
+      <div id="map-view-wrap" class="map-view-wrap">
+        <div id="map-stage" class="map-stage" role="region" aria-label="Interactive NYC rent-stabilized apartment map">
+          <div id="map-tile-layer" class="map-tile-layer"></div>
+          <canvas id="map-dot-canvas" class="map-dot-canvas" aria-hidden="true"></canvas>
+          <div id="map-overlay-layer" class="map-overlay-layer" aria-hidden="true"></div>
+          <div id="map-card-layer" class="map-card-layer" aria-hidden="true"></div>
+
+          <div class="map-legend" aria-live="polite">
+            <span class="map-legend-item"><i class="ml-dot ml-dot-active" aria-hidden="true"></i>Available Now</span>
+            <span class="map-legend-item"><i class="ml-dot ml-dot-est" aria-hidden="true"></i>All Stabilized (Est. Rent)</span>
+            <span class="map-legend-sep" aria-hidden="true">·</span>
+            <span id="map-legend-stats" class="map-legend-stats tabular">Loading…</span>
+            <span class="map-legend-sep map-legend-sep-hint" aria-hidden="true">·</span>
+            <span id="map-legend-hint" class="map-legend-hint">Zoom in for beds &amp; grade</span>
+          </div>
+
+          <div id="map-tooltip" class="map-tooltip" role="status" hidden></div>
+
+          <div class="map-controls" role="group" aria-label="Map zoom and fit controls">
+            <button type="button" id="map-zoom-in" class="map-ctrl-btn" aria-label="Zoom in">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <button type="button" id="map-zoom-out" class="map-ctrl-btn" aria-label="Zoom out">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+            </button>
+            <button type="button" id="map-fit-btn" class="map-ctrl-btn" aria-label="Reset map view to fit buildings">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+            </button>
+          </div>
+
+          <div class="map-attribution">Tiles © Esri · NYC Open Data</div>
+        </div>
+      </div>
+
+      <!-- List View Container (Collapsible Almanac + Virtualized Ledger + Footer) -->
+      <div id="list-view-wrap" class="list-view-wrap" hidden>
+        <div class="container list-workspace">
+          <!-- Compact Collapsible Borough Almanac & Grade Distribution -->
+          <details class="almanac-disclosure" id="almanac-disclosure">
+            <summary class="almanac-summary">
+              <div class="almanac-summary-left">
+                <h2 id="almanac-heading" class="ledger-heading">Manhattan</h2>
+                <span id="almanac-scope-badge" class="scope-tag" hidden>Filtered</span>
+                <span id="almanac-inline-summary" class="almanac-inline-summary tabular">Loading…</span>
+              </div>
+              <span class="almanac-toggle-hint">
+                <span>Grade breakdown</span>
+                <svg class="chevron-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6"/>
+                </svg>
+              </span>
+            </summary>
+
+            <section class="ledger-strip" aria-labelledby="almanac-heading">
+              <div class="ledger-left">
+                <dl class="ledger-stats">
+                  <div class="stat-pair">
+                    <dt>Buildings</dt>
+                    <dd id="stat-buildings" class="tabular">–</dd>
+                  </div>
+                  <div class="stat-pair">
+                    <dt>Est. Units</dt>
+                    <dd id="stat-units" class="tabular">–</dd>
+                  </div>
+                  <div class="stat-pair">
+                    <dt>Median Score</dt>
+                    <dd id="stat-median" class="tabular">–</dd>
+                  </div>
+                  <div class="stat-pair">
+                    <dt>Open Class C</dt>
+                    <dd id="stat-class-c" class="tabular">–</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div class="ledger-right">
+                <div class="grade-dist-bar" id="grade-dist-bar" role="group" aria-label="Grade distribution from A to F. Select any grade to filter.">
+                  <button type="button" class="dist-seg dist-seg-a" data-grade="A" style="flex-grow: 20" aria-label="Filter by Grade A">
+                    <span class="dist-seg-label">A</span>
+                  </button>
+                  <button type="button" class="dist-seg dist-seg-b" data-grade="B" style="flex-grow: 20" aria-label="Filter by Grade B">
+                    <span class="dist-seg-label">B</span>
+                  </button>
+                  <button type="button" class="dist-seg dist-seg-c" data-grade="C" style="flex-grow: 20" aria-label="Filter by Grade C">
+                    <span class="dist-seg-label">C</span>
+                  </button>
+                  <button type="button" class="dist-seg dist-seg-d" data-grade="D" style="flex-grow: 20" aria-label="Filter by Grade D">
+                    <span class="dist-seg-label">D</span>
+                  </button>
+                  <button type="button" class="dist-seg dist-seg-f" data-grade="F" style="flex-grow: 20" aria-label="Filter by Grade F">
+                    <span class="dist-seg-label">F</span>
+                  </button>
+                </div>
+                <div class="grade-dist-legend" id="grade-dist-legend" aria-live="polite">
+                  <span class="legend-item" data-legend-grade="A"><i class="swatch swatch-a" aria-hidden="true"></i>A <strong class="tabular">–</strong></span>
+                  <span class="legend-item" data-legend-grade="B"><i class="swatch swatch-b" aria-hidden="true"></i>B <strong class="tabular">–</strong></span>
+                  <span class="legend-item" data-legend-grade="C"><i class="swatch swatch-c" aria-hidden="true"></i>C <strong class="tabular">–</strong></span>
+                  <span class="legend-item" data-legend-grade="D"><i class="swatch swatch-d" aria-hidden="true"></i>D <strong class="tabular">–</strong></span>
+                  <span class="legend-item" data-legend-grade="F"><i class="swatch swatch-f" aria-hidden="true"></i>F <strong class="tabular">–</strong></span>
+                </div>
+              </div>
+            </section>
+          </details>
+
+          <!-- Virtualized Editorial Ledger -->
+          <section class="results-section" aria-labelledby="results-heading">
+            <div class="results-toolbar">
+              <h2 id="results-heading" class="results-heading">Buildings</h2>
+              <p id="results-meta" class="results-meta tabular" aria-live="polite">Loading…</p>
+            </div>
+
+            <div class="table-frame">
+              <div class="table-header-row" role="row" aria-hidden="true">
+                <div class="col-grade">Grade</div>
+                <div class="col-address">Building</div>
+                <div class="col-location">Neighborhood</div>
+                <div class="col-units">Units</div>
+                <div class="col-rent">Est. Rent</div>
+                <div class="col-signals">HPD Signals</div>
+              </div>
+
+              <!-- Loading Skeleton -->
+              <div id="state-loading" class="table-state state-loading" role="status" aria-live="polite">
+                <span class="sr-only">Loading rent-stabilized buildings…</span>
+                <div class="skeleton-row"><span class="skel skel-badge"></span><span class="skel skel-addr"></span><span class="skel skel-loc"></span><span class="skel skel-num"></span><span class="skel skel-rent"></span><span class="skel skel-sig"></span></div>
+                <div class="skeleton-row"><span class="skel skel-badge"></span><span class="skel skel-addr"></span><span class="skel skel-loc"></span><span class="skel skel-num"></span><span class="skel skel-rent"></span><span class="skel skel-sig"></span></div>
+                <div class="skeleton-row"><span class="skel skel-badge"></span><span class="skel skel-addr"></span><span class="skel skel-loc"></span><span class="skel skel-num"></span><span class="skel skel-rent"></span><span class="skel skel-sig"></span></div>
+                <div class="skeleton-row"><span class="skel skel-badge"></span><span class="skel skel-addr"></span><span class="skel skel-loc"></span><span class="skel skel-num"></span><span class="skel skel-rent"></span><span class="skel skel-sig"></span></div>
+                <div class="skeleton-row"><span class="skel skel-badge"></span><span class="skel skel-addr"></span><span class="skel skel-loc"></span><span class="skel skel-num"></span><span class="skel skel-rent"></span><span class="skel skel-sig"></span></div>
+                <div class="skeleton-row"><span class="skel skel-badge"></span><span class="skel skel-addr"></span><span class="skel skel-loc"></span><span class="skel skel-num"></span><span class="skel skel-rent"></span><span class="skel skel-sig"></span></div>
+              </div>
+
+              <!-- Empty State -->
+              <div id="state-empty" class="table-state state-empty" hidden>
+                <h3>No buildings match these filters</h3>
+                <p id="empty-reason">Try widening the walking radius, clearing an active filter, or switching to All NYC.</p>
+                <button type="button" id="empty-reset-btn" class="primary-btn">Reset filters</button>
+              </div>
+
+              <!-- Error State -->
+              <div id="state-error" class="table-state state-error" role="alert" hidden>
+                <h3>Could not load borough records</h3>
+                <p id="error-message">The building data shard failed to load.</p>
+                <button type="button" id="error-retry-btn" class="primary-btn">Retry loading</button>
+              </div>
+
+              <!-- Virtualized Scroll Viewport -->
+              <div id="table-viewport" class="table-viewport" tabindex="0" aria-label="Scrollable list of rent-stabilized buildings" hidden>
+                <div id="table-spacer" class="table-spacer">
+                  <div id="table-rows" class="table-rows" role="list"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Minimal Editorial Footer -->
+          <footer class="site-footer">
+            <details class="methodology-disclosure">
+              <summary class="methodology-summary">
+                <span>Scoring methodology (0–10 health scale), rent estimates &amp; official sources</span>
+                <svg class="chevron-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6"/>
+                </svg>
+              </summary>
+              <div class="methodology-body">
+                <p>
+                  Each building is rated on four unit-normalized <strong>0–10 health pillars</strong> (<strong>10.0 = spotless</strong>):
+                  <strong>Heat &amp; Hot Water</strong> (30% weight),
+                  <strong>Pests &amp; Sanitation</strong> (30% weight),
+                  <strong>Building Safety</strong> (25% weight — open Class C &amp; B hazards), and
+                  <strong>Repair Speed</strong> (15% weight — unresolved backlog &amp; repeat filings), with recency decay (1.0× last 24 mo, 0.45× 24–60 mo, 0.15× older; open violations always 1.0×).
+                </p>
+                <p>
+                  Composite 0–100 grades: <strong>A</strong> (88–100), <strong>B</strong> (75–87.9), <strong>C</strong> (60–74.9), <strong>D</strong> (42–59.9), <strong>F</strong> (0–41.9).
+                  Rent ranges prioritize active building listings (<strong>LIVE</strong>), then historical observed listings (<strong>LAST</strong>), then Zillow ZORI Observed Rent Index ZIP benchmarks (<strong>ZIP</strong>).
+                  Data sourced from NYS DHCR 2025 Rent-Stabilized Building Lists, NYC Open Data HPD &amp; PLUTO, Zillow Research ZORI, and direct landlord availability feeds.
+                </p>
+              </div>
+            </details>
+            <div class="footer-colophon">
+              <span><strong>RentStable.NYC</strong> · Civic housing index from NYS DHCR, NYC Open Data HPD, PLUTO &amp; Zillow ZORI</span>
+              <span>Informational guide — not legal advice</span>
+            </div>
+          </footer>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Native Dialog Building & Unit Inspector Drawer -->
+  <dialog id="inspector-dialog" class="inspector-drawer" aria-labelledby="inspector-title">
+    <div class="drawer-shell">
+      <header class="drawer-header">
+        <div class="drawer-header-main">
+          <!-- Crisp SVG Grade Ring + Score -->
+          <div id="drawer-grade-ring" class="grade-ring grade-a" aria-label="Building livability grade">
+            <svg class="ring-svg" width="58" height="58" viewBox="0 0 58 58" aria-hidden="true">
+              <circle class="ring-track" cx="29" cy="29" r="25" fill="none" stroke-width="3.5"/>
+              <circle id="drawer-ring-arc" class="ring-arc" cx="29" cy="29" r="25" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="157.08" stroke-dashoffset="0" transform="rotate(-90 29 29)"/>
+            </svg>
+            <div class="ring-center">
+              <span id="drawer-grade-letter" class="ring-letter">A</span>
+              <span id="drawer-grade-score" class="ring-score tabular">98.7</span>
+            </div>
+          </div>
+
+          <div class="drawer-title-group">
+            <h2 id="inspector-title" class="drawer-title">Building Address</h2>
+            <p id="drawer-subtitle" class="drawer-subtitle tabular">Manhattan · ZIP 10001 · BBL 1000000000</p>
+            <div id="drawer-program-badges" class="drawer-program-badges"></div>
+          </div>
+        </div>
+        <button type="button" id="drawer-close-btn" class="icon-btn drawer-close-btn" aria-label="Close building inspector">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </header>
+
+      <div class="drawer-actions-bar">
+        <div id="drawer-rent-bar" class="drawer-rent-bar" hidden>
+          <span id="drawer-rent-value" class="drawer-rent-value tabular">–</span>
+          <span id="drawer-rent-source" class="rent-src-tag">ZIP</span>
+          <span id="drawer-rent-label" class="drawer-rent-label"></span>
+        </div>
+        <div class="drawer-action-links">
+          <button type="button" id="drawer-copy-bbl" class="secondary-btn">
+            <span id="drawer-copy-bbl-label">Copy BBL</span>
+          </button>
+          <a id="drawer-hpd-link" class="primary-btn hpd-link-btn" href="https://hpdonline.nyc.gov/hpdonline/" target="_blank" rel="noopener noreferrer">
+            <span>HPD Online</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 17 17 7M7 7h10v10"/>
+            </svg>
+          </a>
+        </div>
+      </div>
+
+      <div id="drawer-transit-bar" class="drawer-transit-bar" aria-label="Closest NYC subway station" hidden>
+        <span class="transit-bar-label">Subway</span>
+        <div id="drawer-transit-bullets" class="drawer-transit-bullets"></div>
+        <span id="drawer-transit-station" class="drawer-transit-station"></span>
+      </div>
+
+      <div id="drawer-search-links" class="drawer-search-links" aria-label="Search external apartment listings">
+        <span class="search-links-label">Search Listings</span>
+        <div class="search-links-group">
+          <a id="drawer-link-streeteasy" class="ext-search-link" href="https://streeteasy.com/" target="_blank" rel="noopener noreferrer">
+            <span>StreetEasy</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
+          </a>
+          <a id="drawer-link-zillow" class="ext-search-link" href="https://www.zillow.com/" target="_blank" rel="noopener noreferrer">
+            <span>Zillow</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
+          </a>
+          <a id="drawer-link-renthop" class="ext-search-link" href="https://www.renthop.com/" target="_blank" rel="noopener noreferrer">
+            <span>RentHop</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
+          </a>
+        </div>
+      </div>
+
+      <div id="drawer-body" class="drawer-body">
+        <!-- Drawer Loading -->
+        <div id="drawer-loading" class="drawer-loading" role="status" aria-live="polite" hidden>
+          <div class="skel skel-block"></div>
+          <div class="skel skel-block-sm"></div>
+          <div class="skel skel-block"></div>
+        </div>
+
+        <!-- Drawer Error -->
+        <div id="drawer-error" class="drawer-error" role="alert" hidden>
+          <p id="drawer-error-msg">Detailed violation records could not be loaded for this lot.</p>
+          <button type="button" id="drawer-retry-btn" class="secondary-btn">Retry details</button>
+        </div>
+
+        <!-- Drawer Content -->
+        <div id="drawer-content" class="drawer-content">
+          <!-- 0. Active Open Listings (shown when present) -->
+          <section id="drawer-listings-section" class="drawer-section drawer-listings-band" aria-labelledby="listings-heading" hidden>
+            <div class="drawer-section-head">
+              <h3 id="listings-heading">Open Listings</h3>
+              <span id="drawer-listings-meta" class="drawer-section-meta tabular"></span>
+            </div>
+            <div id="drawer-listings-list" class="listings-list"></div>
+          </section>
+
+          <!-- 1. Positive 0–10 Health Breakdown -->
+          <section class="drawer-section" aria-labelledby="breakdown-heading">
+            <div class="drawer-section-head">
+              <h3 id="breakdown-heading">Livability Health (out of 10)</h3>
+              <span id="drawer-unit-summary" class="drawer-section-meta tabular">– units</span>
+            </div>
+            <p id="drawer-verdict" class="drawer-verdict"></p>
+            <div class="health-list" id="drawer-breakdown-list"></div>
+          </section>
+
+          <!-- 2. Parent BBL -> Building -> Unit Hierarchy -->
+          <section class="drawer-section" aria-labelledby="hierarchy-heading">
+            <div class="drawer-section-head">
+              <h3 id="hierarchy-heading">Tax Lot, Buildings &amp; Reported Units</h3>
+              <span id="drawer-lot-summary" class="drawer-section-meta tabular">–</span>
+            </div>
+            <div id="drawer-hierarchy" class="hierarchy-tree"></div>
+          </section>
+
+          <!-- 3. Recent HPD Filings -->
+          <section class="drawer-section" aria-labelledby="records-heading">
+            <div class="drawer-section-head">
+              <h3 id="records-heading">Recent HPD Filings</h3>
+              <div class="record-tabs" id="drawer-record-tabs" role="tablist" aria-label="HPD filing categories">
+                <button type="button" class="record-tab" role="tab" data-tab="violations" aria-selected="true">
+                  Violations <span class="tab-count tabular" id="tab-count-violations">0</span>
+                </button>
+                <button type="button" class="record-tab" role="tab" data-tab="complaints" aria-selected="false">
+                  Complaints <span class="tab-count tabular" id="tab-count-complaints">0</span>
+                </button>
+                <button type="button" class="record-tab" role="tab" data-tab="bedbugs" aria-selected="false">
+                  Bedbugs <span class="tab-count tabular" id="tab-count-bedbugs">0</span>
+                </button>
+              </div>
+            </div>
+            <div id="drawer-records-list" class="records-list" role="tabpanel"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="./vendor/leaflet.min.js?v=1.0.0" defer></script>
+  <script src="./map.js?v=1.0.0" defer></script>
+  <script src="./app.js?v=1.0.0" defer></script>
+</body>
+</html>
