@@ -371,14 +371,18 @@ function extractDeterministicSignals(q) {
   return out;
 }
 
-function extractJsonObject(rawText) {
-  if (typeof rawText !== 'string') return null;
-  const cleaned = rawText.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+function extractJsonObject(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw;
+  }
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
   if (start === -1 || end === -1 || end <= start) return null;
   try {
-    return JSON.parse(cleaned.slice(start, end + 1));
+    const parsed = JSON.parse(cleaned.slice(start, end + 1));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -545,10 +549,10 @@ export async function onRequestPost(context) {
         temperature: 0.0,
         max_tokens: 280,
       });
-      const text = typeof aiRes === 'string'
-        ? aiRes
-        : (aiRes?.response ?? JSON.stringify(aiRes));
-      llmParsed = extractJsonObject(text);
+      const candidate = aiRes && typeof aiRes === 'object' && 'response' in aiRes
+        ? aiRes.response
+        : aiRes;
+      llmParsed = extractJsonObject(candidate);
       usedAi = Boolean(llmParsed);
     } catch {
       // Graceful degradation to deterministic extraction if AI binding times out or hits quota
