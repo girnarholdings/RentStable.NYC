@@ -84,8 +84,8 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="./vendor/leaflet.min.css?v=0.7.2">
-  <link rel="stylesheet" href="./styles.css?v=0.7.2">
+  <link rel="stylesheet" href="./vendor/leaflet.min.css?v=0.8.0">
+  <link rel="stylesheet" href="./styles.css?v=0.8.0">
 </head>
 <body>
   <a class="skip-link" href="#results-heading">Skip to building directory</a>
@@ -191,14 +191,14 @@
           <div class="select-field">
             <label for="neighborhood-select" class="sr-only">Filter by neighborhood</label>
             <select id="neighborhood-select" class="control-select" aria-label="Filter by neighborhood">
-              <option value="">All Neighborhoods</option>
+              <option value="">Neighborhoods</option>
             </select>
           </div>
 
           <div class="select-field">
             <label for="landmark-select" class="sr-only">Filter near NYC landmark</label>
             <select id="landmark-select" class="control-select" aria-label="Filter near NYC landmark">
-              <option value="">Near Landmark…</option>
+              <option value="">Near Landmark</option>
             </select>
           </div>
 
@@ -233,7 +233,7 @@
               <span>Open Listings</span>
               <span id="open-listings-chip-count" class="toggle-count tabular">0</span>
             </button>
-            <button type="button" id="group-nbhd-btn" class="toggle-btn" aria-pressed="false">Group by Neighborhood</button>
+            <button type="button" id="group-nbhd-btn" class="toggle-btn" aria-pressed="false">By Neighborhood</button>
           </div>
 
           <span class="filter-divider" aria-hidden="true"></span>
@@ -377,7 +377,7 @@
               <span class="map-legend-item"><i class="ml-dot ml-dot-est" aria-hidden="true"></i>Est. Rent</span>
               <span class="map-legend-sep" aria-hidden="true">·</span>
               <span id="map-legend-stats" class="map-legend-stats tabular">–</span>
-              <span class="map-legend-sep" aria-hidden="true">·</span>
+              <span class="map-legend-sep map-legend-sep-hint" aria-hidden="true">·</span>
               <span id="map-legend-hint" class="map-legend-hint">Zoom in for beds &amp; grade</span>
             </div>
 
@@ -609,8 +609,8 @@
     </div>
   </dialog>
 
-  <script src="./vendor/leaflet.min.js?v=0.7.2" defer></script>
-  <script src="./map.js?v=0.7.2" defer></script>
-  <script src="./app.js?v=0.7.2" defer></script>
+  <script src="./vendor/leaflet.min.js?v=0.8.0" defer></script>
+  <script src="./map.js?v=0.8.0" defer></script>
+  <script src="./app.js?v=0.8.0" defer></script>
 </body>
 </html>

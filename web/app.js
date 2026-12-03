@@ -85,6 +85,7 @@
     rudin: 'Rudin',
     rose: 'Rose Associates',
     related: 'Related',
+    rentcast: 'RentCast',
     equity: 'Equity Residential',
     avalon: 'AvalonBay',
     glenwood: 'Glenwood',
@@ -512,7 +513,7 @@
       if (!groups.has(lm.group)) groups.set(lm.group, []);
       groups.get(lm.group).push(lm);
     }
-    const parts = ['<option value="">Near Landmark…</option>'];
+    const parts = ['<option value="">Near Landmark</option>'];
     for (const [groupName, items] of groups.entries()) {
       parts.push(`<optgroup label="${escapeHtml(groupName)}">`);
       for (const lm of items) {
@@ -532,7 +533,7 @@
       if (nb) counts.set(nb, (counts.get(nb) || 0) + 1);
     }
     const sorted = Array.from(counts.entries()).sort((a, b) => cmpAscii(a[0], b[0]));
-    const parts = ['<option value="">All Neighborhoods</option>'];
+    const parts = ['<option value="">Neighborhoods</option>'];
     for (const [name, cnt] of sorted) {
       parts.push(`<option value="${escapeHtml(name)}">${escapeHtml(name)} (${fmtInt.format(cnt)})</option>`);
     }

@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
@@ -9,6 +10,7 @@ use chrono::Utc;
 use regex::Regex;
 use rusqlite::Connection;
 use serde::Deserialize;
+use tokio::sync::Semaphore;
 
 use crate::db;
 use crate::models::{
@@ -21,6 +23,10 @@ const STUYTOWN_API_URL: &str = "https://units.stuytown.com/api/units?itemsOnPage
 const BRODSKY_RENTALS_URL: &str = "https://brodsky.com/rentals";
 const ROCKROSE_AVAIL_URL: &str = "https://rockrose.com/availabilities/";
 const STONEHENGE_AVAIL_URL: &str = "https://www.stonehengenyc.com/apartments";
+const RELATED_NYC_URL: &str = "https://www.relatedrentals.com/apartment-rentals/new-york-city";
+const RENTCAST_API_URL: &str = "https://api.rentcast.io/v1/listings/rental/long-term";
+const RENTCAST_PAGE_LIMIT: usize = 500;
+const DEFAULT_RENTCAST_MAX_CALLS: usize = 45;
 const ZILLOW_ZORI_CSV_URL: &str =
     "https://files.zillowstatic.com/research/public_csvs/zori/Zip_zori_uc_sfrcondomfr_sm_month.csv";
 const GEOSEARCH_URL: &str = "https://geosearch.planninglabs.nyc/v2/search";
@@ -1632,6 +1638,569 @@ pub(crate) fn parse_zori_ny_csv(csv_text: &str) -> Result<(HashMap<String, u32>,
 }
 
 // ============================================================================
+// Connector 6: Related Rentals (`relatedrentals.com` SSR HTML)
+// ============================================================================
+
+struct RelatedRentalsSource;
+
+impl ListingSource for RelatedRentalsSource {
+    fn source_key(&self) -> &'static str {
+        "related"
+    }
+
+    fn fetch_active<'a>(
+        &'a self,
+        client: &'a reqwest::Client,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<RawListing>>> + Send + 'a>> {
+        Box::pin(async move {
+            let index_html = client
+                .get(RELATED_NYC_URL)
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await?;
+            let bldg_paths = extract_related_nyc_building_paths(&index_html);
+            if bldg_paths.is_empty() {
+                return Ok(Vec::new());
+            }
+
+            let sem = Arc::new(Semaphore::new(8));
+            let mut handles = Vec::with_capacity(bldg_paths.len());
+            for path in bldg_paths {
+                let c = client.clone();
+                let sem = Arc::clone(&sem);
+                handles.push(tokio::spawn(async move {
+                    let _permit = sem.acquire_owned().await.expect("semaphore open");
+                    let url = format!("https://www.relatedrentals.com{path}");
+                    let resp = match c.get(&url).send().await {
+                        Ok(r) if r.status().is_success() => r,
+                        _ => return Vec::new(),
+                    };
+                    match resp.text().await {
+                        Ok(html) => parse_related_building_html(&html),
+                        Err(_) => Vec::new(),
+                    }
+                }));
+            }
+
+            let mut all = Vec::new();
+            let mut seen = HashSet::new();
+            for h in handles {
+                if let Ok(items) = h.await {
+                    for item in items {
+                        if seen.insert(item.listing_id.clone()) {
+                            all.push(item);
+                        }
+                    }
+                }
+            }
+            Ok(all)
+        })
+    }
+}
+
+pub(crate) fn extract_related_nyc_building_paths(html: &str) -> Vec<String> {
+    let re = Regex::new(r#"href="(/apartment-rentals/new-york-city/[a-z0-9\-]+/[a-z0-9\-]+)""#)
+        .expect("valid related bldg regex");
+    let mut set = HashSet::new();
+    let mut out = Vec::new();
+    for cap in re.captures_iter(html) {
+        if let Some(m) = cap.get(1) {
+            let p = m.as_str();
+            if set.insert(p.to_string()) {
+                out.push(p.to_string());
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn parse_related_building_html(html: &str) -> Vec<RawListing> {
+    let addr_re = Regex::new(r#""address":"([^"]+?,\s*New York,\s*NY\s*([0-9]{5}))""#)
+        .expect("valid related addr regex");
+    let Some(addr_cap) = addr_re.captures(html) else {
+        return Vec::new();
+    };
+    let full_addr = addr_cap.get(1).map(|m| m.as_str()).unwrap_or("");
+    let street_addr = full_addr.split(',').next().unwrap_or("").trim();
+    if street_addr.is_empty() {
+        return Vec::new();
+    }
+    let zip = addr_cap.get(2).map(|m| m.as_str().to_string());
+    let boro = zip.as_deref().and_then(borough_from_zip).or(Some(1));
+
+    let id_re = Regex::new(r#"data-api-id="([0-9]+)""#).expect("valid api-id regex");
+    let price_re = Regex::new(r#"data-price="([0-9]+)""#).expect("valid price regex");
+    let cat_re = Regex::new(r#"data-category="([^"]+)""#).expect("valid cat regex");
+    let var_re = Regex::new(r#"data-variant="([^"]+)""#).expect("valid var regex");
+    let beds_re = Regex::new(r#"data-dimension6="([0-9.]+)""#).expect("valid beds regex");
+    let href_re = Regex::new(r#"href="(/apartment-rentals/new-york-city/[^"]+)""#)
+        .expect("valid unit href regex");
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    for chunk in html.split("data-api-id=\"").skip(1) {
+        let snippet = format!("data-api-id=\"{}", &chunk[..chunk.len().min(600)]);
+        let Some(api_id) = id_re
+            .captures(&snippet)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().to_string())
+        else {
+            continue;
+        };
+        let listing_id = format!("rel-{api_id}");
+        if !seen.insert(listing_id.clone()) {
+            continue;
+        }
+        let rent = price_re
+            .captures(&snippet)
+            .and_then(|c| c.get(1))
+            .and_then(|m| parse_usd_price(m.as_str()));
+        let beds = beds_re
+            .captures(&snippet)
+            .and_then(|c| c.get(1))
+            .and_then(|m| m.as_str().parse::<f32>().ok())
+            .map(|b| if b < 1.0 { 0.0 } else { b });
+        let nbhd = cat_re
+            .captures(&snippet)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().trim().to_string());
+        let variant = var_re
+            .captures(&snippet)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().trim().to_string());
+        let rel_url = href_re
+            .captures(&snippet)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str())
+            .unwrap_or("/apartment-rentals/new-york-city");
+
+        let mut parts = vec!["Related Direct".to_string()];
+        if let Some(n) = nbhd.filter(|s| !s.is_empty()) {
+            parts.push(n);
+        }
+        if let Some(v) = variant.filter(|s| !s.is_empty()) {
+            parts.push(v);
+        }
+
+        out.push(RawListing {
+            listing_id,
+            source: "related".to_string(),
+            listing_type: "rental".to_string(),
+            direct_bbl: None,
+            hpd_building_id: None,
+            borough_hint: boro,
+            zip_hint: zip.clone(),
+            address: street_addr.to_string(),
+            unit: Some(format!("#{api_id}")),
+            bedrooms: beds,
+            monthly_rent: rent,
+            summary: Some(parts.join(" · ")),
+            url: format!("https://www.relatedrentals.com{rel_url}"),
+            deadline: None,
+        });
+    }
+    out
+}
+
+// ============================================================================
+// Connector 7 (Tier 2 Broad Market): RentCast API Inverted Join
+// ============================================================================
+
+struct RentCastSource {
+    api_key: String,
+    max_calls: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct RentCastListing {
+    id: Option<String>,
+    #[serde(rename = "formattedAddress")]
+    formatted_address: Option<String>,
+    #[serde(rename = "addressLine1")]
+    address_line1: Option<String>,
+    #[serde(rename = "addressLine2")]
+    address_line2: Option<String>,
+    city: Option<String>,
+    #[serde(rename = "zipCode")]
+    zip_code: Option<String>,
+    price: Option<f64>,
+    bedrooms: Option<f32>,
+    bathrooms: Option<f32>,
+    #[serde(rename = "squareFootage")]
+    square_footage: Option<u32>,
+    status: Option<String>,
+    #[serde(rename = "listedDate")]
+    listed_date: Option<String>,
+}
+
+/// Loads `RENTCAST_API_KEY` from process environment, `~/.config/girnar/RentCast_API`,
+/// or `~/.config/girnar/rentcast.env`. Never logs or prints the secret value.
+fn load_rentcast_api_key() -> Option<String> {
+    if let Ok(val) = std::env::var("RENTCAST_API_KEY") {
+        let trimmed = val.trim().trim_matches('"').trim_matches('\'');
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let home = std::env::var("HOME").ok()?;
+    for rel in [".config/girnar/RentCast_API", ".config/girnar/rentcast.env"] {
+        let path = PathBuf::from(&home).join(rel);
+        if let Ok(content) = std::fs::read_to_string(&path)
+            && let Some(key) = parse_rentcast_env_file(&content)
+        {
+            return Some(key);
+        }
+    }
+    None
+}
+
+pub(crate) fn parse_rentcast_env_file(content: &str) -> Option<String> {
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let stripped = line.strip_prefix("export ").unwrap_or(line).trim();
+        if let Some((k, v)) = stripped.split_once('=') {
+            if k.trim() == "RENTCAST_API_KEY" {
+                let val = v.trim().trim_matches('"').trim_matches('\'');
+                if !val.is_empty() {
+                    return Some(val.to_string());
+                }
+            }
+        } else if !stripped.contains(char::is_whitespace) {
+            return Some(stripped.to_string());
+        }
+    }
+    None
+}
+
+pub(crate) fn should_continue_rentcast_page(
+    returned_len: usize,
+    page_limit: usize,
+    calls_used: usize,
+    max_calls: usize,
+) -> bool {
+    returned_len >= page_limit && calls_used < max_calls
+}
+
+impl ListingSource for RentCastSource {
+    fn source_key(&self) -> &'static str {
+        "rentcast"
+    }
+
+    fn fetch_active<'a>(
+        &'a self,
+        client: &'a reqwest::Client,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<RawListing>>> + Send + 'a>> {
+        Box::pin(async move {
+            struct BoroCursor {
+                city: &'static str,
+                boro_id: u8,
+                offset: usize,
+                done: bool,
+                raw_fetched: usize,
+            }
+
+            // Round-robin across all 5 NYC boroughs so every borough gets strong coverage
+            // even under a tight API call budget (default 45 calls).
+            let mut cursors = [
+                BoroCursor {
+                    city: "New York",
+                    boro_id: 1,
+                    offset: 0,
+                    done: false,
+                    raw_fetched: 0,
+                },
+                BoroCursor {
+                    city: "Brooklyn",
+                    boro_id: 3,
+                    offset: 0,
+                    done: false,
+                    raw_fetched: 0,
+                },
+                BoroCursor {
+                    city: "Bronx",
+                    boro_id: 2,
+                    offset: 0,
+                    done: false,
+                    raw_fetched: 0,
+                },
+                BoroCursor {
+                    city: "Queens",
+                    boro_id: 4,
+                    offset: 0,
+                    done: false,
+                    raw_fetched: 0,
+                },
+                BoroCursor {
+                    city: "Staten Island",
+                    boro_id: 5,
+                    offset: 0,
+                    done: false,
+                    raw_fetched: 0,
+                },
+            ];
+
+            let mut all = Vec::new();
+            let mut seen_ids = HashSet::new();
+            let mut calls_used = 0usize;
+            let mut last_http_status: u16 = 0;
+
+            'rr: loop {
+                let mut progressed = false;
+                for c in &mut cursors {
+                    if c.done {
+                        continue;
+                    }
+                    if calls_used >= self.max_calls {
+                        println!(
+                            "  [rentcast] reached safety cap max_calls={} (stopping round-robin cleanly)",
+                            self.max_calls
+                        );
+                        break 'rr;
+                    }
+                    progressed = true;
+                    calls_used += 1;
+
+                    let resp = client
+                        .get(RENTCAST_API_URL)
+                        .header("X-Api-Key", &self.api_key)
+                        .header("Accept", "application/json")
+                        .query(&[
+                            ("city", c.city),
+                            ("state", "NY"),
+                            ("status", "Active"),
+                            ("limit", &RENTCAST_PAGE_LIMIT.to_string()),
+                            ("offset", &c.offset.to_string()),
+                        ])
+                        .send()
+                        .await?;
+
+                    let status = resp.status();
+                    last_http_status = status.as_u16();
+                    if !status.is_success() {
+                        if all.is_empty() {
+                            return Err(anyhow!(
+                                "RentCast API returned HTTP {status} for city={}",
+                                c.city
+                            ));
+                        }
+                        eprintln!(
+                            "  [rentcast] HTTP {status} on call #{calls_used} (city={}, offset={}); keeping {} fetched listings",
+                            c.city,
+                            c.offset,
+                            all.len()
+                        );
+                        break 'rr;
+                    }
+
+                    let body = resp.text().await?;
+                    let (page_items, raw_count) = parse_rentcast_page_json(&body, c.boro_id)?;
+                    c.raw_fetched += raw_count;
+                    for item in page_items {
+                        if seen_ids.insert(item.listing_id.clone()) {
+                            all.push(item);
+                        }
+                    }
+
+                    if !should_continue_rentcast_page(
+                        raw_count,
+                        RENTCAST_PAGE_LIMIT,
+                        calls_used,
+                        self.max_calls,
+                    ) {
+                        c.done = true;
+                    } else {
+                        c.offset += RENTCAST_PAGE_LIMIT;
+                    }
+                }
+                if !progressed {
+                    break;
+                }
+            }
+
+            let per_boro: Vec<String> = cursors
+                .iter()
+                .map(|c| format!("{}={}", c.city, c.raw_fetched))
+                .collect();
+            println!(
+                "  [rentcast] HTTP {} | calls={}/{} | raw={} ({})",
+                last_http_status,
+                calls_used,
+                self.max_calls,
+                all.len(),
+                per_boro.join(", ")
+            );
+            Ok(all)
+        })
+    }
+}
+
+pub(crate) fn parse_rentcast_page_json(
+    json_text: &str,
+    default_boro: u8,
+) -> Result<(Vec<RawListing>, usize)> {
+    let rows: Vec<RentCastListing> =
+        serde_json::from_str(json_text).context("failed to parse RentCast JSON array")?;
+    let raw_count = rows.len();
+    let mut out = Vec::with_capacity(raw_count);
+
+    for row in rows {
+        if let Some(st) = row.status.as_deref()
+            && !st.eq_ignore_ascii_case("active")
+        {
+            continue;
+        }
+        let Some(raw_line1) = row
+            .address_line1
+            .as_deref()
+            .or_else(|| {
+                row.formatted_address
+                    .as_deref()
+                    .and_then(|f| f.split(',').next())
+            })
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+
+        // Split inline unit suffix (e.g. "31-50 33rd St #4B" or "Apt 2A") from street address.
+        let (street_addr, inline_unit) = split_inline_unit(raw_line1);
+        if street_addr.is_empty() {
+            continue;
+        }
+        let unit = row
+            .address_line2
+            .as_deref()
+            .map(|u| {
+                u.trim()
+                    .trim_start_matches("Apt ")
+                    .trim_start_matches("APT ")
+                    .trim_start_matches("Unit ")
+                    .trim_start_matches('#')
+                    .trim()
+                    .to_string()
+            })
+            .filter(|s| !s.is_empty())
+            .or(inline_unit);
+
+        let zip = row
+            .zip_code
+            .as_deref()
+            .map(|z| z.trim().chars().take(5).collect::<String>())
+            .filter(|z| z.len() == 5 && z.bytes().all(|b| b.is_ascii_digit()));
+        let boro = zip
+            .as_deref()
+            .and_then(borough_from_zip)
+            .or_else(|| {
+                row.city
+                    .as_deref()
+                    .and_then(Borough::parse_str)
+                    .map(Borough::id)
+            })
+            .or(Some(default_boro));
+
+        let rent = row
+            .price
+            .map(|p| p.round() as u32)
+            .filter(|&r| (300..=50_000).contains(&r));
+
+        let listing_id = row
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|id| format!("rc-{id}"))
+            .unwrap_or_else(|| {
+                format!(
+                    "rc-{}-{}",
+                    street_addr.to_ascii_lowercase().replace(' ', "-"),
+                    unit.as_deref().unwrap_or("x")
+                )
+            });
+
+        let mut parts = vec!["RentCast".to_string()];
+        if let Some(br) = row.bedrooms {
+            if br == 0.0 {
+                parts.push("Studio".to_string());
+            } else {
+                parts.push(format!("{br:.0} BR"));
+            }
+        }
+        if let Some(ba) = row.bathrooms.filter(|&b| b > 0.0) {
+            parts.push(format!("{ba:.0} BA"));
+        }
+        if let Some(sq) = row.square_footage.filter(|&s| s > 0) {
+            parts.push(format!("{sq} sqft"));
+        }
+        if let Some(ld) = row.listed_date.as_deref().and_then(|s| s.get(0..10)) {
+            parts.push(format!("Listed {ld}"));
+        }
+
+        let search_q = row
+            .formatted_address
+            .as_deref()
+            .unwrap_or(street_addr)
+            .trim();
+        let url = format!(
+            "https://www.google.com/search?q={}",
+            percent_encode_query(&format!("{search_q} apartment rent"))
+        );
+
+        out.push(RawListing {
+            listing_id,
+            source: "rentcast".to_string(),
+            listing_type: "rental".to_string(),
+            direct_bbl: None,
+            hpd_building_id: None,
+            borough_hint: boro,
+            zip_hint: zip,
+            address: street_addr.to_string(),
+            unit,
+            bedrooms: row.bedrooms,
+            monthly_rent: rent,
+            summary: Some(parts.join(" · ")),
+            url,
+            deadline: None,
+        });
+    }
+
+    Ok((out, raw_count))
+}
+
+fn split_inline_unit(raw: &str) -> (&str, Option<String>) {
+    for sep in [" #", " APT ", " Apt ", " UNIT ", " Unit "] {
+        if let Some((left, right)) = raw.split_once(sep) {
+            let u = right.trim().trim_start_matches('#').trim();
+            if !u.is_empty() {
+                return (left.trim(), Some(u.to_string()));
+            }
+        }
+    }
+    (raw.trim(), None)
+}
+
+fn percent_encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => {
+                out.push('%');
+                out.push_str(&format!("{b:02X}"));
+            }
+        }
+    }
+    out
+}
+
+// ============================================================================
 // Orchestrator: `sync_listings`
 // ============================================================================
 
@@ -1656,7 +2225,7 @@ pub fn sync_listings(db_path: &Path, _force: bool) -> Result<()> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
         .connect_timeout(Duration::from_secs(15))
-        .user_agent("RentStableNYC/0.3 (+https://github.com/girnarholdings/RentStable.NYC)")
+        .user_agent("RentStableNYC/0.8 (+https://github.com/girnarholdings/RentStable.NYC)")
         .build()
         .context("failed to build HTTP client")?;
 
@@ -1682,13 +2251,27 @@ pub fn sync_listings(db_path: &Path, _force: bool) -> Result<()> {
         eprintln!("  [zip_rent_benchmarks] warning: fetch failed ({e})");
     }
 
-    let sources: Vec<Box<dyn ListingSource>> = vec![
+    let mut sources: Vec<Box<dyn ListingSource>> = vec![
         Box::new(HousingConnectSource),
         Box::new(StuyTownSource),
         Box::new(BrodskySource),
         Box::new(RockroseSource),
         Box::new(StonehengeSource),
+        Box::new(RelatedRentalsSource),
     ];
+
+    if let Some(api_key) = load_rentcast_api_key() {
+        let max_calls = std::env::var("RENTCAST_MAX_CALLS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(DEFAULT_RENTCAST_MAX_CALLS);
+        sources.push(Box::new(RentCastSource { api_key, max_calls }));
+    } else {
+        println!(
+            "  [rentcast] skipped (RENTCAST_API_KEY not set and ~/.config/girnar/rentcast.env not found)"
+        );
+    }
 
     // Fetch all Tier 1 sources concurrently via tokio.
     let fetch_t0 = Instant::now();
@@ -1745,12 +2328,15 @@ pub fn sync_listings(db_path: &Path, _force: bool) -> Result<()> {
             let resolved = if let Some(hit) = index.resolve_direct(&raw) {
                 src_direct += 1;
                 Some(hit)
-            } else if let Ok(Some(geo_bbl)) = rt.block_on(geocode_with_cache(
-                &conn,
-                &client,
-                &raw,
-                &mut geosearch_calls,
-            )) {
+            } else if source_key != "rentcast"
+                && geosearch_calls < 100
+                && let Ok(Some(geo_bbl)) = rt.block_on(geocode_with_cache(
+                    &conn,
+                    &client,
+                    &raw,
+                    &mut geosearch_calls,
+                ))
+            {
                 if let Some(hit) = index.resolve_bbl_to_bldg(&geo_bbl, &raw.address) {
                     src_geo += 1;
                     Some(hit)
@@ -2104,6 +2690,143 @@ mod tests {
         assert_eq!(
             crate::hpd::derive_nyc_neighborhood(3, "11211", Some(40.714), Some(-73.957)),
             "Williamsburg"
+        );
+    }
+
+    #[test]
+    fn test_rentcast_json_parser_and_astoria_walkup_match() {
+        let json = r#"[
+            {
+                "id": "astoria-1",
+                "formattedAddress": "31-50 33rd St, Apt 4B, Astoria, NY 11106",
+                "addressLine1": "31-50 33rd St",
+                "addressLine2": "Apt 4B",
+                "city": "Queens",
+                "state": "NY",
+                "zipCode": "11106",
+                "price": 2450,
+                "bedrooms": 1,
+                "bathrooms": 1,
+                "squareFootage": 650,
+                "status": "Active",
+                "listedDate": "2026-11-29T00:00:00.000Z"
+            },
+            {
+                "id": "mn-walkup-2",
+                "formattedAddress": "235 East 92nd Street #3A, New York, NY 10128",
+                "addressLine1": "235 East 92nd Street #3A",
+                "city": "New York",
+                "state": "NY",
+                "zipCode": "10128",
+                "price": 3100,
+                "bedrooms": 2,
+                "bathrooms": 1,
+                "status": "Active",
+                "listedDate": "2026-11-28T00:00:00.000Z"
+            },
+            {
+                "id": "bk-3",
+                "formattedAddress": "1420 Carroll St, Unit 2C, Brooklyn, NY 11213",
+                "addressLine1": "1420 Carroll St",
+                "addressLine2": "Unit 2C",
+                "city": "Brooklyn",
+                "state": "NY",
+                "zipCode": "11213",
+                "price": 2200,
+                "bedrooms": 1,
+                "status": "Active"
+            },
+            {
+                "id": "bx-inactive",
+                "addressLine1": "1619 Undercliff Ave",
+                "city": "Bronx",
+                "zipCode": "10453",
+                "price": 1950,
+                "status": "Inactive"
+            }
+        ]"#;
+
+        let (items, raw_count) = parse_rentcast_page_json(json, 4).unwrap();
+        assert_eq!(raw_count, 4);
+        assert_eq!(items.len(), 3); // inactive filtered out
+
+        // Verify Astoria Queens hyphenated walkup matches O(1) index cleanly
+        let mut idx = RsAddressIndex::default();
+        idx.insert_building(
+            "4006140061-01".into(),
+            "4006140061".into(),
+            4,
+            Some(420591),
+            "31-50",
+            "33 ST",
+            None,
+            "11106",
+        );
+        idx.insert_building(
+            "1015380021-01".into(),
+            "1015380021".into(),
+            1,
+            Some(1065),
+            "235",
+            "E 92 ST",
+            None,
+            "10128",
+        );
+
+        assert_eq!(items[0].unit.as_deref(), Some("4B"));
+        assert_eq!(items[0].monthly_rent, Some(2450));
+        assert_eq!(items[0].borough_hint, Some(4));
+        assert_eq!(
+            idx.resolve_direct(&items[0]),
+            Some(("4006140061".into(), "4006140061-01".into()))
+        );
+
+        assert_eq!(items[1].unit.as_deref(), Some("3A"));
+        assert_eq!(items[1].borough_hint, Some(1));
+        assert_eq!(
+            idx.resolve_direct(&items[1]),
+            Some(("1015380021".into(), "1015380021-01".into()))
+        );
+
+        assert_eq!(items[2].unit.as_deref(), Some("2C"));
+        assert_eq!(items[2].borough_hint, Some(3));
+    }
+
+    #[test]
+    fn test_rentcast_pagination_stop_and_env_parser() {
+        assert!(should_continue_rentcast_page(500, 500, 1, 60));
+        assert!(!should_continue_rentcast_page(499, 500, 1, 60));
+        assert!(!should_continue_rentcast_page(500, 500, 60, 60));
+
+        assert_eq!(
+            parse_rentcast_env_file("# comment\nexport RENTCAST_API_KEY=\"rc_test_123\"\n"),
+            Some("rc_test_123".to_string())
+        );
+        assert_eq!(
+            parse_rentcast_env_file("RENTCAST_API_KEY=plain_key\n"),
+            Some("plain_key".to_string())
+        );
+        assert_eq!(parse_rentcast_env_file("# only comments\n"), None);
+    }
+
+    #[test]
+    fn test_related_rentals_html_parser() {
+        let html = r#"
+            {"address":"535 West 23rd Street, New York, NY 10011"}
+            <article data-api-id="27069" data-price="6350" data-brand="New York City" data-category="Chelsea" data-variant="0.5bd 1.0ba" data-dimension6="0.5">
+              <a href="/apartment-rentals/new-york-city/chelsea/the-tate/alcove-studio-1-bath-27069">View</a>
+            </article>
+        "#;
+        let out = parse_related_building_html(html);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].listing_id, "rel-27069");
+        assert_eq!(out[0].address, "535 West 23rd Street");
+        assert_eq!(out[0].monthly_rent, Some(6350));
+        assert_eq!(out[0].bedrooms, Some(0.0));
+        assert_eq!(out[0].borough_hint, Some(1));
+        assert_eq!(
+            out[0].url,
+            "https://www.relatedrentals.com/apartment-rentals/new-york-city/chelsea/the-tate/alcove-studio-1-bath-27069"
         );
     }
 }
