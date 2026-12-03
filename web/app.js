@@ -336,6 +336,8 @@
   // ---- Application State ----
   const state = {
     meta: null,
+    metaInFlight: null,
+    dataVersion: '',
     boroughCache: new Map(),
     boroughInFlight: new Map(),
     detailCache: new Map(),
@@ -546,18 +548,29 @@
   }
 
   // ---- Data Fetching & Caching ----
-  async function fetchJson(url) {
-    const resp = await fetch(url, { credentials: 'same-origin' });
+  async function fetchJson(url, opts) {
+    const resp = await fetch(url, Object.assign({ credentials: 'same-origin' }, opts));
     if (!resp.ok) throw new Error(`HTTP ${resp.status} while loading ${url}`);
     return resp.json();
   }
 
   async function loadMeta() {
     if (state.meta) return state.meta;
-    const data = await fetchJson('./data/meta.json');
-    state.meta = data;
-    renderMetaCounts();
-    return data;
+    if (state.metaInFlight) return state.metaInFlight;
+    const promise = fetchJson('./data/meta.json', { cache: 'no-cache' })
+      .then((data) => {
+        state.meta = data;
+        state.dataVersion = encodeURIComponent((data && data.generated_at) ? String(data.generated_at) : 'v1');
+        state.metaInFlight = null;
+        renderMetaCounts();
+        return data;
+      })
+      .catch((err) => {
+        state.metaInFlight = null;
+        throw err;
+      });
+    state.metaInFlight = promise;
+    return promise;
   }
 
   function hydrateBoroughShard(boroCode, shard) {
@@ -632,11 +645,15 @@
   async function loadBoroughShard(boroCode) {
     if (state.boroughCache.has(boroCode)) return state.boroughCache.get(boroCode);
     if (state.boroughInFlight.has(boroCode)) return state.boroughInFlight.get(boroCode);
+    if (!state.dataVersion) await loadMeta();
+    if (state.boroughCache.has(boroCode)) return state.boroughCache.get(boroCode);
+    if (state.boroughInFlight.has(boroCode)) return state.boroughInFlight.get(boroCode);
     const info = BOROUGHS[boroCode];
     const shardName = (state.meta && state.meta.boroughs && state.meta.boroughs[boroCode] && state.meta.boroughs[boroCode].shard)
       || (info ? info.shard : `${boroCode}.json`);
+    const qv = state.dataVersion ? `?v=${state.dataVersion}` : '';
 
-    const promise = fetchJson(`./data/${shardName}`)
+    const promise = fetchJson(`./data/${shardName}${qv}`)
       .then((json) => {
         const rows = hydrateBoroughShard(boroCode, json);
         state.boroughCache.set(boroCode, rows);
@@ -656,8 +673,12 @@
     const hex = detailBucketHex(bbl);
     if (state.detailCache.has(hex)) return state.detailCache.get(hex);
     if (state.detailInFlight.has(hex)) return state.detailInFlight.get(hex);
+    if (!state.dataVersion) await loadMeta();
+    if (state.detailCache.has(hex)) return state.detailCache.get(hex);
+    if (state.detailInFlight.has(hex)) return state.detailInFlight.get(hex);
+    const qv = state.dataVersion ? `?v=${state.dataVersion}` : '';
 
-    const promise = fetchJson(`./data/details/${hex}.json`)
+    const promise = fetchJson(`./data/details/${hex}.json${qv}`)
       .then((json) => {
         state.detailCache.set(hex, json);
         state.detailInFlight.delete(hex);
