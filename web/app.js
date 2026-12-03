@@ -278,6 +278,11 @@
     searchInput: document.getElementById('search-input'),
     searchHint: document.getElementById('search-hint'),
     searchClear: document.getElementById('search-clear'),
+    askAiBtn: document.getElementById('ask-ai-btn'),
+    askAiLabel: document.getElementById('ask-ai-label'),
+    aiStatusBar: document.getElementById('ai-status-bar'),
+    aiStatusText: document.getElementById('ai-status-text'),
+    aiStatusReset: document.getElementById('ai-status-reset'),
     neighborhoodSelect: document.getElementById('neighborhood-select'),
     landmarkSelect: document.getElementById('landmark-select'),
     radiusField: document.getElementById('radius-field'),
@@ -1618,6 +1623,313 @@
   }
 
   // ---- Filter Helpers ----
+  function hideAiStatus() {
+    if (dom.aiStatusBar) dom.aiStatusBar.hidden = true;
+  }
+
+  function showAiStatus(prefix, summary) {
+    if (!dom.aiStatusBar || !dom.aiStatusText) return;
+    dom.aiStatusText.textContent = `${prefix}: ${summary}`;
+    dom.aiStatusBar.hidden = false;
+  }
+
+  // Detect natural-language queries vs direct street/ZIP/BBL lookups
+  function isNaturalLanguageQuery(raw) {
+    const q = raw.trim();
+    if (!q || /^\d{5}$/.test(q) || /^\d{10}$/.test(q)) return false;
+    const lower = q.toLowerCase();
+    if (/\b(near|by|around|under|below|less than|over|above|cheap|cheapest|affordable|clean|best|worst|no rats|no pests|no mice|no roaches|no heat|no bugs|bedbug|open listing|available|vacant|map|walk|within|grade [a-f]|421-?a|j-?51)\b|\$\d/i.test(lower)) {
+      return true;
+    }
+    // 4+ words without starting like a street address ("235 EAST 92 ST")
+    const words = lower.split(/\s+/);
+    if (words.length >= 4 && !/^\d+/.test(words[0])) return true;
+    return false;
+  }
+
+  // Deterministic client-side NL fallback (used on GitHub Pages / offline / non-CF hosts)
+  function parseNaturalLanguageLocally(raw) {
+    const lower = raw.trim().toLowerCase();
+    const f = {
+      boro: null,
+      neighborhood: null,
+      landmark: null,
+      radius_mi: null,
+      grades: null,
+      rent_min: null,
+      rent_max: null,
+      flags: {},
+      sort: null,
+      view: null,
+      text_query: null,
+    };
+    const parts = [];
+
+    // Boroughs
+    if (/\b(all nyc|citywide|anywhere|every borough)\b/.test(lower)) f.boro = 'all';
+    else if (/\b(manhattan|midtown|uptown|downtown manhattan|harlem|chelsea|soho|tribeca|village|inwood|wash(ington)? heights)\b/.test(lower)) f.boro = 'mn';
+    else if (/\b(brooklyn|bk|williamsburg|bushwick|bed-?stuy|park slope|crown heights|flatbush|greenpoint|cobble hill|bay ridge)\b/.test(lower)) f.boro = 'bk';
+    else if (/\b(bronx|bx|riverdale|fordham|mott haven|concourse)\b/.test(lower)) f.boro = 'bx';
+    else if (/\b(queens|qn|astoria|long island city|\blic\b|sunnyside|woodside|jackson heights|forest hills|flushing|ridgewood)\b/.test(lower)) f.boro = 'qn';
+    else if (/\b(staten island|\bsi\b|st\.?\s*george)\b/.test(lower)) f.boro = 'si';
+
+    // Landmarks
+    const lmAliases = [
+      [/penn\s*station|\bpenn\b/, 'penn_station'],
+      [/port\s*authority/, 'port_authority'],
+      [/grand\s*central/, 'grand_central'],
+      [/times\s*sq(uare)?/, 'times_square'],
+      [/union\s*sq(uare)?/, 'union_square'],
+      [/w\.?\s*4(th)?|west\s*4(th)?|washington\s*sq(uare)?/, 'w4th_st'],
+      [/wall\s*st(reet)?|fidi|financial\s*district/, 'wall_street'],
+      [/little\s*italy|nolita/, 'little_italy'],
+      [/central\s*park/, 'central_park_south'],
+      [/columbia/, 'columbia'],
+      [/williamsburg|bedford/, 'williamsburg'],
+      [/barclays|downtown\s*b(rooklyn|k)/, 'downtown_bk'],
+      [/prospect\s*park/, 'prospect_park'],
+      [/astoria/, 'astoria'],
+      [/court\s*sq(uare)?|long\s*island\s*city|\blic\b/, 'lic_court_sq'],
+      [/flushing/, 'flushing'],
+      [/yankee\s*stadium/, 'yankee_stadium'],
+      [/st\.?\s*george/, 'st_george_ferry'],
+    ];
+    for (const [re, id] of lmAliases) {
+      if (re.test(lower)) {
+        f.landmark = id;
+        const lmObj = LANDMARK_MAP.get(id);
+        if (lmObj && !f.boro) f.boro = lmObj.boro;
+        break;
+      }
+    }
+
+    // Walking radius
+    if (f.landmark) {
+      if (/\b(0\.25|quarter\s*mile|5\s*min)\b/.test(lower)) f.radius_mi = 0.25;
+      else if (/\b(1(\.0)?\s*mi(le)?|20\s*min)\b/.test(lower)) f.radius_mi = 1.0;
+      else f.radius_mi = 0.5;
+      f.sort = 'dist';
+    }
+
+    // Rent ceiling / floor
+    const maxMatch = lower.match(/(?:under|below|max|less than|<=?)\s*\$?\s*(\d(?:\.\d)?k|\d{3,5})/);
+    if (maxMatch) {
+      const v = maxMatch[1].endsWith('k') ? Math.round(parseFloat(maxMatch[1]) * 1000) : parseInt(maxMatch[1], 10);
+      if (v >= 500 && v <= 25000) f.rent_max = v;
+    }
+    const minMatch = lower.match(/(?:over|above|min|at least|>=?)\s*\$?\s*(\d(?:\.\d)?k|\d{3,5})/);
+    if (minMatch) {
+      const v = minMatch[1].endsWith('k') ? Math.round(parseFloat(minMatch[1]) * 1000) : parseInt(minMatch[1], 10);
+      if (v >= 500 && v <= 25000) f.rent_min = v;
+    }
+
+    // Grades & quality
+    const gradeMatches = [];
+    const gm = lower.match(/\bgrade\s+([a-f])\b/g);
+    if (gm) {
+      for (const tok of gm) gradeMatches.push(tok.slice(-1).toUpperCase());
+    }
+    if (/\b(clean|safe|spotless|top\s*rated|good|great|nice)\b/.test(lower)) {
+      if (gradeMatches.length === 0) gradeMatches.push('A', 'B');
+      f.flags.no_open_c = true;
+    }
+    if (gradeMatches.length > 0) f.grades = Array.from(new Set(gradeMatches));
+
+    // Flags
+    if (/\b(open|available|vacant|listing|for rent|live)\b/.test(lower)) f.flags.open_listings = true;
+    if (/\b(no\s*rats?|no\s*pests?|no\s*mice|no\s*roaches?|pest[- ]free|rat[- ]free)\b/.test(lower)) f.flags.no_pests = true;
+    if (/\b(no\s*heat|good\s*heat|reliable\s*heat|warm)\b/.test(lower)) f.flags.no_heat = true;
+    if (/\b(zero\s*(open\s*)?class\s*c|no\s*class\s*c|no\s*hazards?)\b/.test(lower)) f.flags.no_open_c = true;
+    if (/\b421-?a\b/.test(lower)) f.flags.s421a = true;
+    if (/\bj-?51\b/.test(lower)) f.flags.j51 = true;
+
+    // Sort & View
+    if (/\b(cheap|cheapest|lowest\s*rent|affordable)\b/.test(lower)) f.sort = 'rent_asc';
+    else if (/\b(worst|bad|avoid|slumlord)\b/.test(lower)) f.sort = 'worst';
+    else if (/\b(biggest|largest|most\s*units)\b/.test(lower)) f.sort = 'units';
+    if (/\bmap\b/.test(lower)) f.view = 'map';
+    else if (/\blist\b/.test(lower)) f.view = 'list';
+
+    if (f.boro && f.boro !== 'all' && BOROUGHS[f.boro]) parts.push(BOROUGHS[f.boro].name);
+    else if (f.boro === 'all') parts.push('All NYC');
+    if (f.landmark && LANDMARK_MAP.has(f.landmark)) parts.push(`Near ${LANDMARK_MAP.get(f.landmark).name} (${f.radius_mi || 0.5} mi)`);
+    if (f.rent_max) parts.push(`≤ ${formatRentK(f.rent_max)}`);
+    if (f.rent_min) parts.push(`≥ ${formatRentK(f.rent_min)}`);
+    if (f.grades) parts.push(`Grade ${f.grades.join('/')}`);
+    if (f.flags.open_listings) parts.push('Open Listings');
+    if (f.flags.no_pests) parts.push('No Pests');
+    if (f.flags.no_heat) parts.push('No Heat Issues');
+    if (f.flags.no_open_c) parts.push('Zero Open C');
+
+    const hasAnyFilter = Boolean(
+      f.boro || f.landmark || f.rent_min || f.rent_max || f.grades || f.sort || f.view || Object.keys(f.flags).length > 0
+    );
+    if (!hasAnyFilter) {
+      f.text_query = raw.trim();
+      parts.push(`Search "${raw.trim()}"`);
+    }
+
+    return { filters: f, summary: parts.join(' · ') || raw.trim() };
+  }
+
+  function normalizeLandmarkId(rawId) {
+    if (!rawId) return '';
+    const s = String(rawId).trim().toLowerCase();
+    if (LANDMARK_MAP.has(s)) return s;
+    const underscored = s.replace(/-/g, '_');
+    if (LANDMARK_MAP.has(underscored)) return underscored;
+    const alias = {
+      w_4th_st: 'w4th_st',
+      central_park: 'central_park_south',
+      barclays: 'downtown_bk',
+      lic: 'lic_court_sq',
+      st_george: 'st_george_ferry',
+    };
+    return alias[underscored] || '';
+  }
+
+  async function applyStructuredFilters(filters, summary, sourceLabel) {
+    if (!filters || typeof filters !== 'object') return;
+
+    // Reset filter state cleanly before applying AI filter set
+    state.query = filters.text_query ? String(filters.text_query) : '';
+    dom.searchInput.value = state.query;
+    state.neighborhood = '';
+    state.landmarkId = '';
+    state.groupByNbhd = false;
+    state.topRatedMode = false;
+    state.savedBeforeTopRated = null;
+    state.grades.clear();
+    for (const k in state.toggles) state.toggles[k] = false;
+    state.rentFilterMin = RENT_SLIDER_MIN;
+    state.rentFilterMax = RENT_SLIDER_MAX;
+
+    // Grades
+    if (Array.isArray(filters.grades)) {
+      for (const g of filters.grades) {
+        const up = String(g).toUpperCase();
+        if (up === 'A' || up === 'B' || up === 'C' || up === 'D' || up === 'F') state.grades.add(up);
+      }
+    }
+
+    // Rent range (clamp to slider bounds, round to $100 steps)
+    if (typeof filters.rent_min === 'number' && Number.isFinite(filters.rent_min)) {
+      const snapped = Math.round(filters.rent_min / 100) * 100;
+      state.rentFilterMin = Math.max(RENT_SLIDER_MIN, Math.min(RENT_SLIDER_MAX - 100, snapped));
+    }
+    if (typeof filters.rent_max === 'number' && Number.isFinite(filters.rent_max)) {
+      const snapped = Math.round(filters.rent_max / 100) * 100;
+      state.rentFilterMax = Math.max(state.rentFilterMin + 100, Math.min(RENT_SLIDER_MAX, snapped));
+    }
+
+    // Flags
+    const fl = filters.flags || {};
+    if (fl.open_listings) state.toggles.open_listings = true;
+    if (fl.no_heat) state.toggles.no_heat = true;
+    if (fl.no_pests) state.toggles.no_pests = true;
+    if (fl.no_open_c) state.toggles.zero_class_c = true;
+    if (fl.s421a) state.toggles.is_421a = true;
+    if (fl.j51) state.toggles.is_j51 = true;
+
+    // Landmark & Radius
+    const lmId = normalizeLandmarkId(filters.landmark);
+    if (lmId) {
+      state.landmarkId = lmId;
+      if (filters.radius_mi === 0.25 || filters.radius_mi === 0.5 || filters.radius_mi === 1 || filters.radius_mi === 1.0) {
+        state.radiusMi = Number(filters.radius_mi);
+      } else {
+        state.radiusMi = 0.5;
+      }
+    }
+
+    // Sort
+    const sortMap = {
+      best: 'score_desc',
+      worst: 'score_asc',
+      units: 'units_desc',
+      open_c: 'class_c_desc',
+      rent_asc: 'rent_asc',
+      rent_desc: 'score_desc',
+      dist: 'distance_asc',
+    };
+    if (filters.sort && sortMap[filters.sort]) {
+      state.sortBy = sortMap[filters.sort];
+    } else if (state.landmarkId) {
+      state.sortBy = 'distance_asc';
+    } else {
+      state.sortBy = 'score_desc';
+    }
+
+    // Resolve target borough
+    let targetBoro = state.activeBoro;
+    if (filters.boro === 'all' || (filters.boro && BOROUGHS[filters.boro])) {
+      targetBoro = filters.boro;
+    } else if (state.landmarkId && LANDMARK_MAP.has(state.landmarkId)) {
+      const lmBoro = LANDMARK_MAP.get(state.landmarkId).boro;
+      if (targetBoro !== 'all' && targetBoro !== lmBoro) targetBoro = lmBoro;
+    }
+
+    if (targetBoro !== state.activeBoro) {
+      await selectBorough(targetBoro, true);
+    }
+
+    // Neighborhood match (after target borough pool is loaded)
+    if (filters.neighborhood && !state.landmarkId) {
+      const want = String(filters.neighborhood).trim().toLowerCase();
+      for (const opt of dom.neighborhoodSelect.options) {
+        if (opt.value && opt.value.toLowerCase() === want) {
+          state.neighborhood = opt.value;
+          break;
+        }
+      }
+    }
+
+    applyFiltersAndRender(true, true);
+
+    if (filters.view === 'map' || filters.view === 'list') {
+      setViewMode(filters.view);
+    }
+
+    showAiStatus(sourceLabel, summary || filters.summary || 'Applied filters');
+  }
+
+  async function runAiSearch() {
+    const q = dom.searchInput.value.trim();
+    if (!q) {
+      dom.searchInput.focus();
+      return;
+    }
+
+    dom.askAiBtn.disabled = true;
+    dom.askAiLabel.textContent = 'Parsing…';
+
+    try {
+      const ctrl = new AbortController();
+      const timer = window.setTimeout(() => ctrl.abort(), 6500);
+      const resp = await fetch('./api/ai-search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q, currentBoro: state.activeBoro }),
+        signal: ctrl.signal,
+      });
+      window.clearTimeout(timer);
+
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      if (!data || !data.ok || !data.filters) throw new Error('Invalid AI response');
+
+      const label = data.ai_used === false ? 'Smart Filter' : 'AI Filter';
+      await applyStructuredFilters(data.filters, data.summary || data.filters.summary, label);
+    } catch (_) {
+      // Seamless local deterministic fallback (works on GitHub Pages & offline local server!)
+      const local = parseNaturalLanguageLocally(q);
+      await applyStructuredFilters(local.filters, local.summary, 'Smart Filter');
+    } finally {
+      dom.askAiBtn.disabled = false;
+      dom.askAiLabel.textContent = 'Ask AI';
+    }
+  }
+
   function resetAllFilters() {
     state.query = '';
     dom.searchInput.value = '';
@@ -1634,6 +1946,7 @@
       state.sortBy = state.sortBeforeLandmark || 'score_desc';
     }
     state.sortBeforeLandmark = null;
+    hideAiStatus();
     applyFiltersAndRender(true, true);
   }
 
@@ -1726,6 +2039,19 @@
       state.query = e.target.value;
       applyFiltersAndRender(true);
     });
+
+    dom.searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const val = dom.searchInput.value.trim();
+        if (isNaturalLanguageQuery(val)) {
+          e.preventDefault();
+          runAiSearch();
+        }
+      }
+    });
+
+    dom.askAiBtn.addEventListener('click', runAiSearch);
+    dom.aiStatusReset.addEventListener('click', resetAllFilters);
 
     dom.searchClear.addEventListener('click', () => {
       state.query = '';

@@ -6,16 +6,16 @@
   <title>RentStable.NYC — NYC Rent-Stabilized Building Livability Index</title>
   <meta name="description" content="RentStable.NYC grades all 51,578 NYC rent-stabilized buildings 0–100 (A–F) across all 5 boroughs by neighborhood, landmark proximity, rent range, open listings, and official DHCR & HPD records.">
   <meta name="robots" content="index, follow">
-  <link rel="canonical" href="https://nyc-rs-index.pages.dev/">
+  <link rel="canonical" href="https://rentstable.nyc/">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
   <meta property="og:site_name" content="RentStable.NYC">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="en_US">
-  <meta property="og:url" content="https://nyc-rs-index.pages.dev/">
+  <meta property="og:url" content="https://rentstable.nyc/">
   <meta property="og:title" content="RentStable.NYC — NYC Rent-Stabilized Building Livability Index">
   <meta property="og:description" content="Livability grades (0–100, A–F), rent ranges, neighborhood & landmark proximity, and live open listings for all 51,578 NYC rent-stabilized buildings.">
-  <meta property="og:image" content="https://nyc-rs-index.pages.dev/og-card.svg">
+  <meta property="og:image" content="https://rentstable.nyc/og-card.svg">
   <meta property="og:image:type" content="image/svg+xml">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -23,7 +23,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="RentStable.NYC — NYC Rent-Stabilized Building Livability Index">
   <meta name="twitter:description" content="Search 51,578 NYC rent-stabilized buildings by neighborhood, landmark walk time, rent range, open listings, and HPD livability scores.">
-  <meta name="twitter:image" content="https://nyc-rs-index.pages.dev/og-card.svg">
+  <meta name="twitter:image" content="https://rentstable.nyc/og-card.svg">
   <meta name="twitter:image:alt" content="RentStable.NYC overview showing 51,578 NYC rent-stabilized buildings, 1,572,209 estimated units, and citywide A through F grade distribution.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="manifest" href="./site.webmanifest">
@@ -35,7 +35,7 @@
           "@type": "WebApplication",
           "name": "RentStable.NYC",
           "alternateName": "NYC Rent-Stabilized Building Livability Index",
-          "url": "https://nyc-rs-index.pages.dev/",
+          "url": "https://rentstable.nyc/",
           "applicationCategory": "PublicDataApplication",
           "operatingSystem": "Any",
           "inLanguage": "en-US",
@@ -45,7 +45,7 @@
         {
           "@type": "Dataset",
           "name": "RentStable.NYC — 2025 NYC Rent-Stabilized Building Livability Dataset",
-          "url": "https://nyc-rs-index.pages.dev/",
+          "url": "https://rentstable.nyc/",
           "description": "Five-borough index of 51,578 NYC rent-stabilized buildings across 48,021 tax lots (BBLs) linked to 493,732 reported apartment units, neighborhood/landmark coordinates, rent benchmarks, and 8.1M+ HPD filings.",
           "inLanguage": "en-US",
           "isAccessibleForFree": true,
@@ -65,7 +65,7 @@
             {
               "@type": "DataDownload",
               "encodingFormat": "application/json",
-              "contentUrl": "https://nyc-rs-index.pages.dev/data/meta.json"
+              "contentUrl": "https://rentstable.nyc/data/meta.json"
             }
           ]
         }
@@ -154,28 +154,36 @@
           </div>
         </nav>
 
-        <!-- Primary Control Row: Search + Neighborhood + Landmark + Radius + Sort -->
+        <!-- Primary Control Row: Search + Ask AI + Neighborhood + Landmark + Radius + Sort -->
         <div class="controls-grid">
-          <div class="search-field">
-            <label for="search-input" class="sr-only">Search street address, neighborhood, ZIP code, or 10-digit BBL</label>
-            <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"/>
-              <path d="m21 21-4.3-4.3"/>
-            </svg>
-            <input
-              type="search"
-              id="search-input"
-              class="search-input"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="Address, neighborhood, ZIP, or BBL…"
-              aria-describedby="search-hint"
-            >
-            <kbd id="search-hint" class="kbd-hint" aria-hidden="true">/</kbd>
-            <button type="button" id="search-clear" class="search-clear-btn" aria-label="Clear search query" hidden>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M18 6 6 18M6 6l12 12"/>
+          <div class="search-combo">
+            <div class="search-field">
+              <label for="search-input" class="sr-only">Search street address, neighborhood, ZIP, BBL, or ask in plain English</label>
+              <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="m21 21-4.3-4.3"/>
               </svg>
+              <input
+                type="search"
+                id="search-input"
+                class="search-input"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Address, ZIP, BBL, or “clean near union sq under $3500”…"
+                aria-describedby="search-hint"
+              >
+              <kbd id="search-hint" class="kbd-hint" aria-hidden="true">/</kbd>
+              <button type="button" id="search-clear" class="search-clear-btn" aria-label="Clear search query" hidden>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18 6 6 18M6 6l12 12"/>
+                </svg>
+              </button>
+            </div>
+            <button type="button" id="ask-ai-btn" class="ask-ai-btn" aria-label="Parse natural-language search with AI">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/>
+              </svg>
+              <span id="ask-ai-label">Ask AI</span>
             </button>
           </div>
 
@@ -266,6 +274,12 @@
           </div>
 
           <button type="button" id="clear-filters-btn" class="clear-filters-btn" hidden>Reset</button>
+        </div>
+
+        <!-- Dismissible 1-Line AI Filter Status Strip -->
+        <div id="ai-status-bar" class="ai-status-bar" role="status" aria-live="polite" hidden>
+          <span id="ai-status-text" class="ai-status-text"></span>
+          <button type="button" id="ai-status-reset" class="ai-status-reset">Reset</button>
         </div>
       </div>
     </section>

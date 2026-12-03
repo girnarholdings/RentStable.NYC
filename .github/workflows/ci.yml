@@ -41,7 +41,8 @@ jobs:
       - name: Run Rust test suite
         run: cargo test
 
-      - name: Validate frontend JavaScript syntax
+      - name: Validate frontend & edge Function JavaScript syntax
         run: |
           node --check web/app.js
           node --check web/map.js
+          node --check functions/api/ai-search.js

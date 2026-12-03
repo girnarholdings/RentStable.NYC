@@ -60,5 +60,5 @@
 
   <!-- Footer Strip -->
   <text x="92" y="544" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="18" font-weight="600" fill="#374151">Heat &amp; Hot Water · Pests, Rats &amp; Bedbugs · Open Class C Hazards · BBL → Building → Unit Tree</text>
-  <text x="1108" y="544" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#1849a9">nyc-rs-index.pages.dev</text>
+  <text x="1108" y="544" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#1849a9">rentstable.nyc</text>
 </svg>

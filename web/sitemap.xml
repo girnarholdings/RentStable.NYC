@@ -1,43 +1,49 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://nyc-rs-index.pages.dev/</loc>
+    <loc>https://rentstable.nyc/</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://nyc-rs-index.pages.dev/?boro=mn</loc>
+    <loc>https://rentstable.nyc/?boro=mn</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://nyc-rs-index.pages.dev/?boro=bk</loc>
+    <loc>https://rentstable.nyc/?boro=bk</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://nyc-rs-index.pages.dev/?boro=bx</loc>
+    <loc>https://rentstable.nyc/?boro=bx</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://nyc-rs-index.pages.dev/?boro=qn</loc>
+    <loc>https://rentstable.nyc/?boro=qn</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://nyc-rs-index.pages.dev/?boro=si</loc>
+    <loc>https://rentstable.nyc/?boro=si</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://nyc-rs-index.pages.dev/?boro=all</loc>
+    <loc>https://rentstable.nyc/?boro=all</loc>
+    <lastmod>2026-12-02</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://rentstable.nyc/?view=map</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>

@@ -1,17 +1,18 @@
 # RentStable.NYC
 
-**The NYC Rent-Stabilized Building Livability Index — 51,578 buildings across all 5 boroughs graded `A`–`F` (`0`–`100`) on real livability, with `0–10` pillar health scores, 100% rent range estimates & dual-range rent filter, 60fps interactive apartment map, neighborhood grouping, famous NYC landmark walking filters, and live apartment availability.**
+**The NYC Rent-Stabilized Building Livability Index — 51,578 buildings across all 5 boroughs graded `A`–`F` (`0`–`100`) on real livability, with natural-language AI search, `0–10` pillar health scores, 100% rent range estimates, 60fps interactive apartment map, neighborhood grouping, famous NYC landmark walking filters, and live apartment availability.**
 
-[![Cloudflare Pages](https://img.shields.io/badge/Live%20Edge-nyc--rs--index.pages.dev-0f766e?style=flat-square&logo=cloudflare)](https://nyc-rs-index.pages.dev)
+[![RentStable.NYC](https://img.shields.io/badge/Live-rentstable.nyc-0f766e?style=flat-square&logo=cloudflare)](https://rentstable.nyc)
 [![GitHub Pages](https://img.shields.io/badge/Mirror-girnarholdings.github.io%2FRentStable.NYC-1e293b?style=flat-square&logo=github)](https://girnarholdings.github.io/RentStable.NYC/)
 [![CI](https://img.shields.io/github/actions/workflow/status/girnarholdings/RentStable.NYC/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/girnarholdings/RentStable.NYC/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-100%25%20Edition%202024-b45309?style=flat-square&logo=rust)](Cargo.toml)
+[![Workers AI](https://img.shields.io/badge/Edge%20AI-Llama%203.2%203B-f97316?style=flat-square&logo=cloudflare)](functions/api/ai-search.js)
 [![SQLite](https://img.shields.io/badge/Store-SQLite%20WAL-1d4ed8?style=flat-square&logo=sqlite)](SCHEMA.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
-[![RentStable.NYC — 51,578 NYC Rent-Stabilized Buildings Graded A–F](web/og-card.svg)](https://nyc-rs-index.pages.dev)
+[![RentStable.NYC — 51,578 NYC Rent-Stabilized Buildings Graded A–F](web/og-card.svg)](https://rentstable.nyc)
 
-- **Primary Live Dashboard (Cloudflare Pages):** **[https://nyc-rs-index.pages.dev](https://nyc-rs-index.pages.dev/)**
+- **Primary Production Site (Cloudflare Pages + Workers AI):** **[https://rentstable.nyc](https://rentstable.nyc/)** *(edge alias: [https://nyc-rs-index.pages.dev](https://nyc-rs-index.pages.dev/))*
 - **GitHub Pages Live Mirror:** **[https://girnarholdings.github.io/RentStable.NYC/](https://girnarholdings.github.io/RentStable.NYC/)**
 
 RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-Stabilized Building Lists directly from PDF in pure Rust ([`firecrawl/pdf-inspector`](https://github.com/firecrawl/pdf-inspector)), cross-links **8.1M+ official NYC HPD violations, 311 housing complaints, bedbug filings, PLUTO coordinates, Zillow ZORI rent benchmarks, and live Tier 1 rent-stabilized apartment listings** into a normalized SQLite WAL database, and exports ultra-compact Brotli shards powering a crisp civic-broadsheet web ledger with zero frontend framework bloat.
@@ -33,16 +34,20 @@ RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-St
 
 ---
 
-## Key Capabilities (v0.4)
+## Key Capabilities (v0.5)
 
-### 1. Interactive 60fps Apartment Map & Est. Rent Range Filter (`web/map.js`)
+### 1. Natural-Language Edge AI Search (`POST /api/ai-search`)
+- **Free Cloudflare Workers AI (`@cf/meta/llama-3.2-3b-instruct`)**: [`functions/api/ai-search.js`](functions/api/ai-search.js) parses natural-language renter queries (e.g. `"clean apartment near union square under 3500 no rats map"`) into validated structured filters (borough, canonical neighborhood or landmark + walking radius, rent range, grades, hazard/pest/heat flags, sort, and List/Map view) while keeping `<1 ms` instant local keystroke search for streets, ZIPs, and 10-digit BBLs.
+- **Zero-Lock-In Client Fallback**: Includes a deterministic client-side parser so natural-language queries continue working seamlessly on static-only mirrors (GitHub Pages) and offline `nyc-rs-index serve`.
+
+### 2. Interactive 60fps Apartment Map & Est. Rent Range Filter (`web/map.js`)
 - **Zero-Dependency 60fps Slippy Map (`List | Map` toggle, `?view=map`)**: Smooth drag-pan, cursor-anchored wheel zoom, touch pinch-to-zoom, landmark pin + walking-radius overlay, and automatic viewport fit over **Esri World Street Map** (`server.arcgisonline.com`, zero API key, strict CSP).
 - **Anti-Crowding Price + Beds Cards (`row[20] = beds_mask`, 0 overlaps)**:
   - **Green cards** (`#15803d`, prioritized first) highlight buildings with **active open listings**; **grey/slate cards** show estimated rent for surrounding rent-stabilized buildings alongside a `<canvas>` density layer (`<1.2 ms`).
   - **Progressive Zoom Detail** with strict 2D bounding-box collision culling: compact rent (`$3.7k`) at `z < 14`, rent + bedroom mix (`$5.3k · Stu–1BR` / `$4.7k · 1–2BR`) at `z = 14–15`, and exact rent + beds + livability grade (`$4,731 · 1–2BR · A`) + address tooltip at `z >= 16`. Clicking any card opens the Building Inspector Drawer.
 - **Dual-Range Est. Rent Slider (`0.7 ms` filter)**: `$1,000`–`$8,000+` (`$100` steps) filtering overlap against `rent_min`/`rent_max` instantaneously across both List and Map views.
 
-### 2. Live Open Listings Matcher & 100% Rent Estimates (`sync-listings`)
+### 3. Live Open Listings Matcher & 100% Rent Estimates (`sync-listings`)
 - **Inverted-Join `O(1)` Rust Matcher (`200 ms` build, `96.7%` direct match)**: Indexes `79,241` canonicalized address keys across `48,021` tax lots — handling `"X TO Y"` ranges, Queens hyphenated + compact house numbers, corner `secondary_address` lots, street ordinals, and NYC avenue aliases, with **NYC Planning GeoSearch v2** fallback cached permanently in SQLite `geocode_cache`.
 - **5 Sanctioned Tier 1 Connectors (`908 ms` concurrent fetch)**: Official NYC Open Data Housing Connect lotteries (`vy5i-a666` ⋈ `nibs-na6y`) plus direct public availability feeds from Beam Living (`stuytown`), Stonehenge NYC (`stonehenge`), Rockrose (`rockrose`), and Brodsky Organization (`brodsky`) — matching **269 active open listings across 103 rent-stabilized buildings** (`224` Manhattan / `95` bldgs, `45` Queens / `8` bldgs).
   - *Strict anti-bot policy*: StreetEasy (`streeteasy.com/for-rent/nyc`, `api-v6.streeteasy.com`, and `streeteasy.com/blog/data-dashboard/`) returns HTTP `403` PerimeterX (`X-Px-Blocked: 1`) to unauthenticated requests and is intentionally never scraped or bypassed (see [`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)).
@@ -51,7 +56,7 @@ RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-St
   2. **`LAST`** — preserved historical rent from the most recently deactivated listing in that building;
   3. **`ZIP`** — official Zillow Research Observed Rent Index (**ZORI**) NYC ZIP benchmark (`435` NY ZIPs).
 
-### 3. Neighborhood Grouping & Famous NYC Landmark Walking Filters
+### 4. Neighborhood Grouping & Famous NYC Landmark Walking Filters
 - **98 NYC Neighborhoods (`100%` coverage)** & **PLUTO Coordinates (`99.88%` coverage)**: Filter or group buildings dynamically by neighborhood (`Little Italy / Nolita`, `West Village`, `East Village`, `Chelsea`, `Hell's Kitchen`, `Union Square / Gramercy`, `Financial District`, `Upper West Side`, `Williamsburg`, `Astoria`, `LIC`, etc.).
 - **18 Famous NYC Landmarks (`<2 ms` walking-radius filter)**: One-click `0.25 mi` / `0.5 mi` / `1.0 mi` proximity filter and walking-time readout (`0.2 mi · 4m walk`) around **Penn Station**, **Port Authority**, **Union Square**, **W 4th St**, **Wall Street**, **Little Italy**, **Grand Central**, **Times Square**, **Central Park South**, **Columbia Univ.**, **Williamsburg**, **Downtown BK / Barclays**, **Prospect Park**, **Astoria**, **LIC / Court Sq**, **Flushing**, **Yankee Stadium**, and **St. George Ferry**.
 
@@ -146,7 +151,8 @@ Unit templates in [`deploy/`](deploy/):
 - [x] **v0.2 — Tier 1 Live Open Listings Matcher & Dual Edge Deploy**: Inverted-join `O(1)` Rust address/BBL matcher (`sync-listings`), Housing Connect + direct RS landlord availability connectors, and dual deployment on Cloudflare Pages & GitHub Pages.
 - [x] **v0.3 — Civic Broadsheet Redesign, `0–10` Health Meters, 100% Rent Estimates & Landmark Proximity**: Positive `0–10` pillar health meters, 5 Tier 1 connectors (`269` live listings / `103` buildings), Zillow ZORI + historical rent benchmarks, `98` NYC neighborhoods, and `18` famous NYC landmark walking-radius filters.
 - [x] **v0.4 — Est. Rent Dual-Range Filter & Zero-Dependency 60fps Apartment Map**: Sub-millisecond rent range slider + interactive slippy map (`List | Map`) with green active-listing cards, grey est-rent cards, `beds_mask` progressive zoom detail, and 2D collision culling.
-- [ ] **v0.5 — Tier 2 Licensed Broker Feeds (`REBNY RLS` / `RentCast`)**: Optional API-key connectors extending live unit availability across broker-represented rent-stabilized buildings citywide (see [`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)).
+- [x] **v0.5 — Production `rentstable.nyc` Domain, Cloudflare Workers AI Search & iPhone Polish**: Custom `rentstable.nyc` edge deployment, `POST /api/ai-search` (`@cf/meta/llama-3.2-3b-instruct` + deterministic fallback), and safe-area / 16px-input iPhone UX polish.
+- [ ] **v0.6 — Tier 2 Licensed Broker Feeds (`REBNY RLS` / `RentCast`)**: Optional API-key connectors extending live unit availability across broker-represented rent-stabilized buildings citywide (see [`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)).
 
 ---
 
