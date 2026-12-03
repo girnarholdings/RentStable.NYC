@@ -26,7 +26,13 @@ const STONEHENGE_AVAIL_URL: &str = "https://www.stonehengenyc.com/apartments";
 const RELATED_NYC_URL: &str = "https://www.relatedrentals.com/apartment-rentals/new-york-city";
 const RENTCAST_API_URL: &str = "https://api.rentcast.io/v1/listings/rental/long-term";
 const RENTCAST_PAGE_LIMIT: usize = 500;
-const DEFAULT_RENTCAST_MAX_CALLS: usize = 45;
+const DEFAULT_RENTCAST_MAX_CALLS: usize = 1;
+const HARD_MAX_RENTCAST_CALLS: usize = 25;
+const DEFAULT_RENTCAST_DAYS_OLD: u32 = 1;
+const RENTCAST_ROLLING_TTL_DAYS: i64 = 14;
+const NYC_CENTER_LAT: &str = "40.7306";
+const NYC_CENTER_LON: &str = "-73.9352";
+const NYC_RADIUS_MILES: &str = "16";
 const ZILLOW_ZORI_CSV_URL: &str =
     "https://files.zillowstatic.com/research/public_csvs/zori/Zip_zori_uc_sfrcondomfr_sm_month.csv";
 const GEOSEARCH_URL: &str = "https://geosearch.planninglabs.nyc/v2/search";
@@ -1812,6 +1818,7 @@ pub(crate) fn parse_related_building_html(html: &str) -> Vec<RawListing> {
 struct RentCastSource {
     api_key: String,
     max_calls: usize,
+    days_old: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1824,6 +1831,7 @@ struct RentCastListing {
     #[serde(rename = "addressLine2")]
     address_line2: Option<String>,
     city: Option<String>,
+    state: Option<String>,
     #[serde(rename = "zipCode")]
     zip_code: Option<String>,
     price: Option<f64>,
@@ -1878,13 +1886,18 @@ pub(crate) fn parse_rentcast_env_file(content: &str) -> Option<String> {
     None
 }
 
+pub(crate) fn clamp_rentcast_max_calls(requested: usize) -> usize {
+    requested.clamp(1, HARD_MAX_RENTCAST_CALLS)
+}
+
 pub(crate) fn should_continue_rentcast_page(
     returned_len: usize,
     page_limit: usize,
     calls_used: usize,
     max_calls: usize,
 ) -> bool {
-    returned_len >= page_limit && calls_used < max_calls
+    let cap = clamp_rentcast_max_calls(max_calls);
+    returned_len >= page_limit && calls_used < cap
 }
 
 impl ListingSource for RentCastSource {
@@ -1897,143 +1910,83 @@ impl ListingSource for RentCastSource {
         client: &'a reqwest::Client,
     ) -> Pin<Box<dyn Future<Output = Result<Vec<RawListing>>> + Send + 'a>> {
         Box::pin(async move {
-            struct BoroCursor {
-                city: &'static str,
-                boro_id: u8,
-                offset: usize,
-                done: bool,
-                raw_fetched: usize,
-            }
-
-            // Round-robin across all 5 NYC boroughs so every borough gets strong coverage
-            // even under a tight API call budget (default 45 calls).
-            let mut cursors = [
-                BoroCursor {
-                    city: "New York",
-                    boro_id: 1,
-                    offset: 0,
-                    done: false,
-                    raw_fetched: 0,
-                },
-                BoroCursor {
-                    city: "Brooklyn",
-                    boro_id: 3,
-                    offset: 0,
-                    done: false,
-                    raw_fetched: 0,
-                },
-                BoroCursor {
-                    city: "Bronx",
-                    boro_id: 2,
-                    offset: 0,
-                    done: false,
-                    raw_fetched: 0,
-                },
-                BoroCursor {
-                    city: "Queens",
-                    boro_id: 4,
-                    offset: 0,
-                    done: false,
-                    raw_fetched: 0,
-                },
-                BoroCursor {
-                    city: "Staten Island",
-                    boro_id: 5,
-                    offset: 0,
-                    done: false,
-                    raw_fetched: 0,
-                },
-            ];
+            // Compile-time hard clamp: physically impossible to exceed HARD_MAX_RENTCAST_CALLS (25).
+            let max_calls = clamp_rentcast_max_calls(self.max_calls);
+            let days_old_param = format!("*:{}", self.days_old.max(1));
 
             let mut all = Vec::new();
             let mut seen_ids = HashSet::new();
             let mut calls_used = 0usize;
+            let mut raw_total = 0usize;
             let mut last_http_status: u16 = 0;
+            let mut offset = 0usize;
 
-            'rr: loop {
-                let mut progressed = false;
-                for c in &mut cursors {
-                    if c.done {
-                        continue;
-                    }
-                    if calls_used >= self.max_calls {
-                        println!(
-                            "  [rentcast] reached safety cap max_calls={} (stopping round-robin cleanly)",
-                            self.max_calls
-                        );
-                        break 'rr;
-                    }
-                    progressed = true;
-                    calls_used += 1;
-
-                    let resp = client
-                        .get(RENTCAST_API_URL)
-                        .header("X-Api-Key", &self.api_key)
-                        .header("Accept", "application/json")
-                        .query(&[
-                            ("city", c.city),
-                            ("state", "NY"),
-                            ("status", "Active"),
-                            ("limit", &RENTCAST_PAGE_LIMIT.to_string()),
-                            ("offset", &c.offset.to_string()),
-                        ])
-                        .send()
-                        .await?;
-
-                    let status = resp.status();
-                    last_http_status = status.as_u16();
-                    if !status.is_success() {
-                        if all.is_empty() {
-                            return Err(anyhow!(
-                                "RentCast API returned HTTP {status} for city={}",
-                                c.city
-                            ));
-                        }
-                        eprintln!(
-                            "  [rentcast] HTTP {status} on call #{calls_used} (city={}, offset={}); keeping {} fetched listings",
-                            c.city,
-                            c.offset,
-                            all.len()
-                        );
-                        break 'rr;
-                    }
-
-                    let body = resp.text().await?;
-                    let (page_items, raw_count) = parse_rentcast_page_json(&body, c.boro_id)?;
-                    c.raw_fetched += raw_count;
-                    for item in page_items {
-                        if seen_ids.insert(item.listing_id.clone()) {
-                            all.push(item);
-                        }
-                    }
-
-                    if !should_continue_rentcast_page(
-                        raw_count,
-                        RENTCAST_PAGE_LIMIT,
-                        calls_used,
-                        self.max_calls,
-                    ) {
-                        c.done = true;
-                    } else {
-                        c.offset += RENTCAST_PAGE_LIMIT;
-                    }
-                }
-                if !progressed {
+            loop {
+                if calls_used >= max_calls {
                     break;
                 }
+                calls_used += 1;
+
+                let resp = client
+                    .get(RENTCAST_API_URL)
+                    .header("X-Api-Key", &self.api_key)
+                    .header("Accept", "application/json")
+                    .query(&[
+                        ("latitude", NYC_CENTER_LAT),
+                        ("longitude", NYC_CENTER_LON),
+                        ("radius", NYC_RADIUS_MILES),
+                        ("status", "Active"),
+                        ("daysOld", days_old_param.as_str()),
+                        ("limit", &RENTCAST_PAGE_LIMIT.to_string()),
+                        ("offset", &offset.to_string()),
+                    ])
+                    .send()
+                    .await?;
+
+                let status = resp.status();
+                last_http_status = status.as_u16();
+                if !status.is_success() {
+                    if all.is_empty() {
+                        return Err(anyhow!(
+                            "RentCast API returned HTTP {status} (offset={offset}, daysOld={days_old_param})"
+                        ));
+                    }
+                    eprintln!(
+                        "  [rentcast] HTTP {status} on call #{calls_used} (offset={offset}); keeping {} fetched NY listings",
+                        all.len()
+                    );
+                    break;
+                }
+
+                let body = resp.text().await?;
+                let (page_items, raw_count) = parse_rentcast_page_json(&body, 0)?;
+                raw_total += raw_count;
+                for item in page_items {
+                    if seen_ids.insert(item.listing_id.clone()) {
+                        all.push(item);
+                    }
+                }
+
+                if !should_continue_rentcast_page(
+                    raw_count,
+                    RENTCAST_PAGE_LIMIT,
+                    calls_used,
+                    max_calls,
+                ) {
+                    break;
+                }
+                offset += RENTCAST_PAGE_LIMIT;
             }
 
-            let per_boro: Vec<String> = cursors
-                .iter()
-                .map(|c| format!("{}={}", c.city, c.raw_fetched))
-                .collect();
             println!(
-                "  [rentcast] HTTP {} | calls={}/{} | raw={} ({})",
+                "  [rentcast] HTTP {} | calls={}/{} (hard_cap={}) | daysOld={} | raw_returned={} | ny_filtered={}",
                 last_http_status,
                 calls_used,
-                self.max_calls,
-                all.len(),
-                per_boro.join(", ")
+                max_calls,
+                HARD_MAX_RENTCAST_CALLS,
+                days_old_param,
+                raw_total,
+                all.len()
             );
             Ok(all)
         })
@@ -2050,6 +2003,13 @@ pub(crate) fn parse_rentcast_page_json(
     let mut out = Vec::with_capacity(raw_count);
 
     for row in rows {
+        // Drop NJ/CT/etc. spillover from the 16-mile NYC radius query.
+        if let Some(st_code) = row.state.as_deref().map(str::trim)
+            && !st_code.is_empty()
+            && !st_code.eq_ignore_ascii_case("NY")
+        {
+            continue;
+        }
         if let Some(st) = row.status.as_deref()
             && !st.eq_ignore_ascii_case("active")
         {
@@ -2103,7 +2063,15 @@ pub(crate) fn parse_rentcast_page_json(
                     .and_then(Borough::parse_str)
                     .map(Borough::id)
             })
-            .or(Some(default_boro));
+            .or(if default_boro > 0 {
+                Some(default_boro)
+            } else {
+                None
+            });
+        // Drop Nassau/Westchester NY spillover outside NYC's 5 boroughs when ZIP is known.
+        if zip.is_some() && boro.is_none() {
+            continue;
+        }
 
         let rent = row
             .price
@@ -2261,15 +2229,25 @@ pub fn sync_listings(db_path: &Path, _force: bool) -> Result<()> {
     ];
 
     if let Some(api_key) = load_rentcast_api_key() {
-        let max_calls = std::env::var("RENTCAST_MAX_CALLS")
+        let max_calls = clamp_rentcast_max_calls(
+            std::env::var("RENTCAST_MAX_CALLS")
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .unwrap_or(DEFAULT_RENTCAST_MAX_CALLS),
+        );
+        let days_old = std::env::var("RENTCAST_DAYS_OLD")
             .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
+            .and_then(|v| v.trim().parse::<u32>().ok())
             .filter(|&n| n > 0)
-            .unwrap_or(DEFAULT_RENTCAST_MAX_CALLS);
-        sources.push(Box::new(RentCastSource { api_key, max_calls }));
+            .unwrap_or(DEFAULT_RENTCAST_DAYS_OLD);
+        sources.push(Box::new(RentCastSource {
+            api_key,
+            max_calls,
+            days_old,
+        }));
     } else {
         println!(
-            "  [rentcast] skipped (RENTCAST_API_KEY not set and ~/.config/girnar/rentcast.env not found)"
+            "  [rentcast] skipped (RENTCAST_API_KEY not set and ~/.config/girnar/RentCast_API not found)"
         );
     }
 
@@ -2373,7 +2351,21 @@ pub fn sync_listings(db_path: &Path, _force: bool) -> Result<()> {
         direct_matched += src_direct;
         total_matched += matched_count;
 
-        db::upsert_open_listings_for_source(&mut conn, source_key, &active_rows)?;
+        if source_key == "rentcast" {
+            let expire_before =
+                (Utc::now() - chrono::Duration::days(RENTCAST_ROLLING_TTL_DAYS)).to_rfc3339();
+            let expired = db::upsert_open_listings_rolling_ttl(
+                &mut conn,
+                source_key,
+                &active_rows,
+                &expire_before,
+            )?;
+            println!(
+                "  [rentcast] rolling 14d TTL upsert: +{matched_count} active, {expired} expired (>14d)"
+            );
+        } else {
+            db::upsert_open_listings_for_source(&mut conn, source_key, &active_rows)?;
+        }
         db::record_scrape_run(
             &conn,
             &ScrapeRun {
@@ -2794,9 +2786,25 @@ mod tests {
 
     #[test]
     fn test_rentcast_pagination_stop_and_env_parser() {
-        assert!(should_continue_rentcast_page(500, 500, 1, 60));
-        assert!(!should_continue_rentcast_page(499, 500, 1, 60));
-        assert!(!should_continue_rentcast_page(500, 500, 60, 60));
+        // Hard compile-time clamp: physically impossible to exceed 25 calls
+        assert_eq!(clamp_rentcast_max_calls(0), 1);
+        assert_eq!(clamp_rentcast_max_calls(3), 3);
+        assert_eq!(clamp_rentcast_max_calls(100), HARD_MAX_RENTCAST_CALLS);
+
+        assert!(should_continue_rentcast_page(500, 500, 1, 3));
+        assert!(!should_continue_rentcast_page(499, 500, 1, 3));
+        assert!(!should_continue_rentcast_page(500, 500, 3, 3));
+        assert!(!should_continue_rentcast_page(500, 500, 25, 100));
+
+        // NJ spillover is dropped by state == "NY" filter
+        let spillover_json = r#"[
+            {"id":"nj-1","addressLine1":"100 River St","city":"Hoboken","state":"NJ","zipCode":"07030","price":3200,"status":"Active"},
+            {"id":"ny-1","addressLine1":"235 East 92nd Street","city":"New York","state":"NY","zipCode":"10128","price":3100,"status":"Active"}
+        ]"#;
+        let (items, raw) = parse_rentcast_page_json(spillover_json, 0).unwrap();
+        assert_eq!(raw, 2);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].listing_id, "rc-ny-1");
 
         assert_eq!(
             parse_rentcast_env_file("# comment\nexport RENTCAST_API_KEY=\"rc_test_123\"\n"),
@@ -2806,7 +2814,10 @@ mod tests {
             parse_rentcast_env_file("RENTCAST_API_KEY=plain_key\n"),
             Some("plain_key".to_string())
         );
-        assert_eq!(parse_rentcast_env_file("# only comments\n"), None);
+        assert_eq!(
+            parse_rentcast_env_file("raw_single_line_key_32chars\n"),
+            Some("raw_single_line_key_32chars".to_string())
+        );
     }
 
     #[test]

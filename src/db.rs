@@ -673,6 +673,68 @@ pub fn upsert_open_listings_for_source(
     Ok(())
 }
 
+/// Incremental rolling-TTL upsert for delta feeds (e.g., daily 1-call RentCast `daysOld=*:1`):
+/// upserts `active_rows` (`is_active = 1`), preserves recent prior rows from the same `source`,
+/// and only deactivates rows whose `last_seen_at < expire_before_iso` (keeping `monthly_rent`
+/// intact for Priority-2 historical `LAST` rent ranges).
+pub fn upsert_open_listings_rolling_ttl(
+    conn: &mut Connection,
+    source: &str,
+    active_rows: &[OpenListing],
+    expire_before_iso: &str,
+) -> Result<usize> {
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO open_listings (
+                source, listing_id, listing_type, bbl, bldg_id, address, unit,
+                bedrooms, monthly_rent, summary, url, deadline,
+                first_seen_at, last_seen_at, is_active
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)
+             ON CONFLICT(source, listing_id) DO UPDATE SET
+                listing_type  = excluded.listing_type,
+                bbl           = excluded.bbl,
+                bldg_id       = excluded.bldg_id,
+                address       = excluded.address,
+                unit          = excluded.unit,
+                bedrooms      = excluded.bedrooms,
+                monthly_rent  = COALESCE(excluded.monthly_rent, open_listings.monthly_rent),
+                summary       = excluded.summary,
+                url           = excluded.url,
+                deadline      = excluded.deadline,
+                first_seen_at = COALESCE(open_listings.first_seen_at, excluded.first_seen_at),
+                last_seen_at  = excluded.last_seen_at,
+                is_active     = 1",
+        )?;
+        for r in active_rows {
+            stmt.execute(params![
+                source,
+                r.listing_id,
+                r.listing_type,
+                r.bbl,
+                r.bldg_id,
+                r.address,
+                r.unit,
+                r.bedrooms,
+                r.monthly_rent,
+                r.summary,
+                r.url,
+                r.deadline,
+                r.first_seen_at,
+                r.last_seen_at,
+            ])?;
+        }
+    }
+    let expired = tx.execute(
+        "UPDATE open_listings
+         SET is_active = 0
+         WHERE source = ?1 AND is_active = 1 AND last_seen_at < ?2",
+        params![source, expire_before_iso],
+    )?;
+    tx.commit()?;
+    Ok(expired)
+}
+
 /// Looks up a cached NYC GeoSearch query (`Some(entry)` on cache hit, including negative hits where `entry.bbl.is_none()`).
 pub fn get_geocode_cache(conn: &Connection, norm_query: &str) -> Result<Option<GeocodeCacheEntry>> {
     let row = conn

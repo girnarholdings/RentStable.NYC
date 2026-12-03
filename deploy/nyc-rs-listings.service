@@ -1,5 +1,5 @@
 [Unit]
-Description=RentStable.NYC 6-Hour Open Apartment Listings Sync, ScoreFlag Update & Shard Export
+Description=RentStable.NYC Daily Open Listings & 1-Call RentCast Delta Sync, Score Update & Shard Export
 After=network-online.target
 Wants=network-online.target
 
@@ -8,6 +8,8 @@ Type=oneshot
 User=kt
 Group=kt
 WorkingDirectory=/home/kt/projects/nyc-rs-index
+Environment=RENTCAST_DAYS_OLD=1
+Environment=RENTCAST_MAX_CALLS=1
 ExecStart=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index sync-listings
 ExecStartPost=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index score
 ExecStartPost=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index export

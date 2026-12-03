@@ -47,10 +47,11 @@ RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-St
   - **Progressive Zoom Detail** with strict 2D bounding-box + UI-chrome collision culling: compact rent (`$3.7k`) at `z < 14`, rent + bedroom mix (`$5.3k · Stu–1BR` / `$4.7k · 1–2BR`) at `z = 14–15`, and exact rent + beds + livability grade (`$4,731 · 1–2BR · A`) + address tooltip at `z >= 16`. Clicking any card opens the Building Inspector Drawer without drag misfires.
 - **Single-Line Filter Rail & Dual-Range Est. Rent Slider (`0.7 ms` filter)**: `$1,000`–`$8,000+` (`$100` steps) filtering overlap against `rent_min`/`rent_max` instantaneously across both List and Map views.
 
-### 3. Live Open Listings Matcher, RentCast Inverted Join & 100% Rent Estimates (`sync-listings`)
+### 3. Live Open Listings Matcher, 1-Call/Day RentCast Delta Sync & 100% Rent Estimates (`sync-listings`)
 - **Inverted-Join `O(1)` Rust Matcher (`200 ms` build)**: Indexes `79,241` canonicalized address keys across `48,021` tax lots — handling `"X TO Y"` ranges, Queens hyphenated + compact house numbers, corner `secondary_address` lots, street ordinals, and NYC avenue aliases, with **NYC Planning GeoSearch v2** fallback cached permanently in SQLite `geocode_cache`.
-- **6 Sanctioned Free Tier 1 Connectors**: Official NYC Open Data Housing Connect lotteries (`vy5i-a666` ⋈ `nibs-na6y`) plus direct public availability feeds from Beam Living (`stuytown`), Related Rentals (`related`), Stonehenge NYC (`stonehenge`), Rockrose (`rockrose`), and Brodsky Organization (`brodsky`) — matching **322 active open listings across 104 rent-stabilized buildings** (`277` Manhattan / `96` bldgs, `45` Queens / `8` bldgs).
-- **5-Borough `RentCastSource` Inverted-Join Connector (`api.rentcast.io/v1/listings/rental/long-term`)**: Optional API-key connector auto-loaded from `RENTCAST_API_KEY`, `~/.config/girnar/RentCast_API` (`chmod 600`), or `~/.config/girnar/rentcast.env`. Paginates round-robin across all 5 NYC boroughs (`New York`, `Brooklyn`, `Bronx`, `Queens`, `Staten Island`, `limit=500`, `RENTCAST_MAX_CALLS=45` default quota cap) and joins active broker/MLS rentals straight against `RsAddressIndex`.
+- **736 Active Open Listings Across 329 Rent-Stabilized Buildings (`600` MN / `273` bldgs, `85` QN / `25` bldgs, `51` BK / `31` bldgs)**:
+  - **6 Sanctioned Free Tier 1 Connectors (`322` active / `104` bldgs)**: Official NYC Open Data Housing Connect lotteries (`vy5i-a666` ⋈ `nibs-na6y`) plus direct public availability feeds from Beam Living (`stuytown`), Related Rentals (`related`), Stonehenge NYC (`stonehenge`), Rockrose (`rockrose`), and Brodsky Organization (`brodsky`).
+  - **1-Call/Day `RentCastSource` Delta + 14-Day Rolling TTL (`414` active / `231` bldgs on $0 Developer Tier)**: Queries a single 16-mile NYC radius delta (`latitude=40.7306&longitude=-73.9352&radius=16&status=Active&daysOld=*:1&limit=500`, filtering `state == "NY"` + NYC 5-borough ZIPs in Rust) using `RENTCAST_API_KEY` or `~/.config/girnar/RentCast_API` (`chmod 600`). Defaults to **`RENTCAST_MAX_CALLS=1` (`1 call/day = 30 calls/mo`, 100% inside the 50-call $0 Developer tier, with a compile-time `HARD_MAX_RENTCAST_CALLS = 25` clamp)** and accumulates active listings in SQLite across a rolling 14-day TTL window (`upsert_open_listings_rolling_ttl`).
   - *Strict anti-bot policy*: StreetEasy (`streeteasy.com/for-rent/nyc`, `api-v6.streeteasy.com`, and `streeteasy.com/blog/data-dashboard/`) returns HTTP `403` PerimeterX (`X-Px-Blocked: 1`) to unauthenticated requests and is intentionally never scraped or bypassed (see [`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)).
 - **3-Tier Transparent Rent Range (`100.0%` building coverage)**:
   1. **`LIVE`** — exact min–max monthly rent from active `open_listings` in that building;
@@ -99,9 +100,9 @@ flowchart LR
 
 - **`#!forbid(unsafe_code)` 100% Rust Pipeline** — zero Python, zero `pdftotext`/Poppler wrappers, zero framework bloat (vanilla JS + locally vendored Leaflet 1.9.4).
 - **5-Borough PDF Extraction (`sync-dhcr`)**: **`3.17 s`** across all 5 DHCR PDFs using `pdf_inspector::extract_text_with_positions` + `rayon` with SHA-256 change detection.
-- **Tier 1 + RentCast Listings & ZORI Rent Sync (`sync-listings`)**: **`2.22 s`** concurrent listing fetch (`322` matched across `104` buildings + optional 5-borough `RentCastSource` sweep) + **`0.62 s`** ZORI benchmark ingest.
-- **Parallel Scoring & Shard Generation (`score` + `export`)**: **`1.97 s`** scoring + **`3.49 s`** shard export for `meta.json` + 5 21-element tuple borough shards + 256 FNV-1a detail buckets.
-- **Edge Wire Footprint (Brotli)**: **`1.03 MB`** for *all 5 boroughs combined* including coordinates, neighborhoods, rent ranges, and bedroom bitmasks (`mn.json` `285 KB`, `bk.json` `357 KB`, `qn.json` `192 KB`, `bx.json` `185 KB`, `si.json` `10 KB`), and **`90 KB`** max per detail bucket.
+- **Tier 1 + RentCast Listings & ZORI Rent Sync (`sync-listings`)**: **`5.80 s`** concurrent listing fetch (**`736` matched across `329` buildings** via 6 Tier 1 feeds + 1-call/day NYC-radius `RentCastSource` rolling 14-day delta) + **`0.62 s`** ZORI benchmark ingest.
+- **Parallel Scoring & Shard Generation (`score` + `export`)**: **`6.10 s`** scoring + **`3.35 s`** shard export for `meta.json` + 5 21-element tuple borough shards + 256 FNV-1a detail buckets.
+- **Edge Wire Footprint (Brotli)**: **`1.03 MB`** for *all 5 boroughs combined* including coordinates, neighborhoods, rent ranges, and bedroom bitmasks (`mn.json` `287 KB`, `bk.json` `357 KB`, `qn.json` `192 KB`, `bx.json` `185 KB`, `si.json` `10 KB`), and **`90 KB`** max per detail bucket.
 - **Client Interactivity**: **`0.5–2.6 ms`** search, rent range, landmark radius, and availability filtering across 51,578 buildings with 60fps virtualized table & collision-culled map rendering.
 
 Full SQLite DDL, raw Socrata column mappings, bitmask constants, and 21-tuple JSON shard contracts are documented in **[`SCHEMA.md`](SCHEMA.md)**.
@@ -123,8 +124,8 @@ cargo build --release
 #    (Optional: set NYC_OPEN_DATA_APP_TOKEN for higher Socrata rate limits)
 ./target/release/nyc-rs-index sync-hpd --since-year 2020
 
-# 3. Sync Tier 1 NYC open listings, optional 5-borough RentCast inverted join, & Zillow ZORI ZIP benchmarks
-#    (Optional: place key in ~/.config/girnar/RentCast_API [chmod 600] or set RENTCAST_API_KEY; cap via RENTCAST_MAX_CALLS=45)
+# 3. Sync Tier 1 NYC open listings, 1-call/day RentCast NYC-radius delta, & Zillow ZORI ZIP benchmarks
+#    (Optional $0 Developer tier: place key in ~/.config/girnar/RentCast_API [chmod 600]; defaults to RENTCAST_DAYS_OLD=1 RENTCAST_MAX_CALLS=1 = 30 calls/mo, hard-clamped <= 25)
 ./target/release/nyc-rs-index sync-listings
 
 # 4. Compute 0-100 Livability Scores, A-F grades, bitmask flags, and rankings
@@ -144,7 +145,7 @@ cargo build --release
 
 Unit templates in [`deploy/`](deploy/):
 - **`nyc-rs-refresh.{service,timer}`**: Weekly Sunday `05:30` full DHCR + HPD + PLUTO + listings + score + shard refresh.
-- **`nyc-rs-listings.{service,timer}`**: Every 6 hours lightweight `sync-listings` + `score` + `export` update (<15s runtime).
+- **`nyc-rs-listings.{service,timer}`**: Daily `06:15` lightweight `sync-listings` (`RENTCAST_DAYS_OLD=1 RENTCAST_MAX_CALLS=1` = **30 calls/mo** inside the $0 RentCast Developer tier) + `score` + `export` update (<15s runtime).
 
 ---
 
@@ -157,7 +158,7 @@ Unit templates in [`deploy/`](deploy/):
 - [x] **v0.5 — Production `rentstable.nyc` Domain, Cloudflare Workers AI Search & iPhone Polish**: Custom `rentstable.nyc` edge deployment, `POST /api/ai-search` (`@cf/meta/llama-3.2-3b-instruct` + deterministic fallback), and safe-area / 16px-input iPhone UX polish.
 - [x] **v0.6 — Smart External Deep-Links**: Normalized one-click **StreetEasy**, **Zillow**, and **RentHop** search links on every building across Map View and the Inspector Drawer.
 - [x] **v0.7 — Vendored Leaflet 1.9.4 Map Overhaul & Zero-404 Outbound Links**: Locally vendored Leaflet 1.9.4 with real wheel/pinch/button zoom, zero-overlap progressive zoom cards, superblock lot dispersion, and verified zero-404 canonical building redirects + StuyTown `?unitSpk=` fixes.
-- [x] **v0.8 — RentCast 5-Borough Inverted-Join Connector, Related Rentals (`322` Live Listings) & Design Craft Polish**: Quota-safe round-robin 5-borough `RentCastSource` (`~/.config/girnar/RentCast_API`), Related Rentals Tier 1 connector (`322` active listings across `104` RS buildings), and single-line desktop/iPhone visual polish.
+- [x] **v0.8 — 1-Call/Day RentCast Delta Sync (`736` Live Listings / `329` Buildings), Related Rentals & Design Craft Polish**: Single-call NYC-radius `RentCastSource` (`1 call/day = 30 calls/mo` on $0 Developer tier + 14-day rolling SQLite TTL, hard-clamped `<= 25`), Related Rentals Tier 1 connector, and single-line desktop/iPhone visual polish.
 - [ ] **Future Branch — Companion Chrome Extension**: Overlay RentStable.NYC `A`–`F` livability badges, `0–10` health meters, and HPD violation summaries inline while browsing external NYC rental portals (tabled for a dedicated feature branch).
 
 ---
