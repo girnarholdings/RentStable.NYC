@@ -88,6 +88,9 @@
     constructor(opts) {
       this.stage = opts.stage;
       this.tileHost = opts.tileLayer;
+      this.legacyDotCanvas = opts.dotCanvas;
+      this.legacyOverlayLayer = opts.overlayLayer;
+      this.legacyCardLayer = opts.cardLayer;
       this.tooltipEl = opts.tooltipEl;
       this.legendStatsEl = opts.legendStatsEl;
       this.legendHintEl = opts.legendHintEl;
@@ -106,6 +109,8 @@
       this.visible = false;
       this.pendingFit = false;
       this.isZoomAnimating = false;
+      this.lastStageW = 0;
+      this.lastStageH = 0;
       this.lastTheme = this.isDark() ? 'dark' : 'light';
 
       // Drag-vs-click guard state (prevents accidental drawer opens after panning/pinching)
@@ -141,13 +146,23 @@
       const L = window.L;
       if (!L || !this.tileHost) return;
 
+      // Hard inline guarantees so legacy sibling layers or stale CSS can NEVER block map input
+      this.tileHost.style.pointerEvents = 'auto';
+      this.tileHost.style.zIndex = '1';
+      for (const legacyEl of [this.legacyDotCanvas, this.legacyOverlayLayer, this.legacyCardLayer]) {
+        if (legacyEl) {
+          legacyEl.style.pointerEvents = 'none';
+          legacyEl.style.display = 'none';
+        }
+      }
+
       const reduced = prefersReducedMotion();
       this.lmap = L.map(this.tileHost, {
         center: [BORO_VIEWS.mn.lat, BORO_VIEWS.mn.lon],
         zoom: this.isMobileViewport() ? BORO_VIEWS.mn.zoomMobile : BORO_VIEWS.mn.zoomDesktop,
         minZoom: MIN_ZOOM,
         maxZoom: MAX_ZOOM,
-        zoomSnap: 1,
+        zoomSnap: 0.25,
         zoomDelta: 1,
         maxBounds: NYC_MAX_BOUNDS,
         maxBoundsViscosity: 0.85,
@@ -157,8 +172,8 @@
         inertiaDeceleration: 3000,
         inertiaMaxSpeed: 1800,
         scrollWheelZoom: true,
-        wheelPxPerZoomLevel: 95,
-        wheelDebounceTime: 40,
+        wheelPxPerZoomLevel: 60,
+        wheelDebounceTime: 35,
         touchZoom: true,
         bounceAtZoomLimits: false,
         doubleClickZoom: true,
@@ -168,6 +183,8 @@
         fadeAnimation: !reduced,
         markerZoomAnimation: !reduced,
       });
+
+      window.__rsMap = this.lmap;
 
       this.baseTiles = L.tileLayer(ESRI_TILE_URL, {
         minZoom: MIN_ZOOM,
@@ -196,9 +213,10 @@
       this.dotsCanvas.setAttribute('aria-hidden', 'true');
       this.dotsPane.appendChild(this.dotsCanvas);
 
-      // Dedicated interactive price-card pane
+      // Dedicated interactive price-card pane (container itself is pointer-events: none; only cards are auto)
       this.cardsPane = this.lmap.createPane('cardsPane');
       this.cardsPane.style.zIndex = '620';
+      this.cardsPane.style.pointerEvents = 'none';
 
       this.bindEvents();
     }
@@ -324,11 +342,56 @@
         });
       }
 
-      // Automatic invalidateSize on container resize (List <-> Map toggle, mobile dvh bar, window resize)
+      // Forward wheel scroll over HUD overlays (.map-controls / .map-tooltip) straight into Leaflet wheel zoom
+      this.stage.addEventListener('wheel', (e) => {
+        if (!this.tileHost.contains(e.target) && lmap.scrollWheelZoom && lmap.scrollWheelZoom._onWheelScroll) {
+          lmap.scrollWheelZoom._onWheelScroll(e);
+        }
+      }, { passive: false });
+
+      // Native macOS Safari trackpad two-finger pinch-to-zoom (WebKit GestureEvent)
+      let gestureStartZoom = null;
+      let gestureAnchor = null;
+      this.stage.addEventListener('gesturestart', (e) => {
+        e.preventDefault();
+        this.pointerMoved = true;
+        markGesture();
+        lmap._stop();
+        gestureStartZoom = lmap.getZoom();
+        const rect = this.tileHost.getBoundingClientRect();
+        gestureAnchor = window.L.point(
+          (typeof e.clientX === 'number' ? e.clientX : rect.left + rect.width / 2) - rect.left,
+          (typeof e.clientY === 'number' ? e.clientY : rect.top + rect.height / 2) - rect.top
+        );
+      }, { passive: false });
+
+      this.stage.addEventListener('gesturechange', (e) => {
+        if (gestureStartZoom === null) return;
+        e.preventDefault();
+        markGesture();
+        const scale = Number(e.scale) || 1;
+        const nextZ = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, gestureStartZoom + Math.log2(scale)));
+        lmap.setZoomAround(gestureAnchor, nextZ, { animate: false });
+      }, { passive: false });
+
+      this.stage.addEventListener('gestureend', (e) => {
+        e.preventDefault();
+        gestureStartZoom = null;
+        gestureAnchor = null;
+        markGesture();
+        this.scheduleRender();
+      }, { passive: false });
+
+      // Automatic invalidateSize on container resize (List <-> Map toggle, orientation flip, window resize)
       if (typeof window.ResizeObserver === 'function') {
         this.resizeObserver = new ResizeObserver(() => {
           if (!this.visible || !this.lmap) return;
-          if (this.stage.clientWidth < 20 || this.stage.clientHeight < 20) return;
+          const cw = this.stage.clientWidth;
+          const ch = this.stage.clientHeight;
+          if (cw < 20 || ch < 20) return;
+          if (cw === this.lastStageW && ch === this.lastStageH && !this.pendingFit) return;
+          this.lastStageW = cw;
+          this.lastStageH = ch;
           this.lmap.invalidateSize({ animate: false, pan: false });
           if (this.pendingFit) {
             this.fitToScope(false);
@@ -624,11 +687,29 @@
     }
 
     zoomBy(delta) {
-      if (!this.lmap) return;
-      const cur = this.lmap.getZoom();
-      const target = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(cur + delta)));
-      if (target === cur) return;
+      if (!this.lmap || !delta) return;
+      const base = (this.lmap._animatingZoom && typeof this.lmap._animateToZoom === 'number')
+        ? this.lmap._animateToZoom
+        : this.lmap.getZoom();
+      if (this.lmap._animatingZoom && typeof this.lmap._onZoomTransitionEnd === 'function') {
+        this.lmap._onZoomTransitionEnd();
+      }
+      this.lmap._stop();
+      this.isZoomAnimating = false;
+      const rawTarget = delta > 0
+        ? Math.floor(base + 0.05) + Math.max(1, Math.round(delta))
+        : Math.ceil(base - 0.05) - Math.max(1, Math.round(-delta));
+      const target = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, rawTarget));
+      if (Math.abs(target - this.lmap.getZoom()) < 0.01) return;
       this.lmap.setZoom(target, { animate: !prefersReducedMotion() });
+    }
+
+    getZoom() {
+      return this.lmap ? this.lmap.getZoom() : 0;
+    }
+
+    getCenter() {
+      return this.lmap ? this.lmap.getCenter() : { lat: 0, lng: 0 };
     }
 
     resetView() {
@@ -859,6 +940,7 @@
         if (!btn) {
           btn = document.createElement('button');
           btn.type = 'button';
+          btn.style.pointerEvents = 'auto';
           btn.dataset.id = r.id;
           btn.dataset.bbl = r.bbl;
           this.cardsPane.appendChild(btn);
@@ -1014,8 +1096,11 @@
   }
 
   window.RentStableMap = {
+    instance: null,
     create(opts) {
-      return new ApartmentMap(opts);
+      const inst = new ApartmentMap(opts);
+      window.RentStableMap.instance = inst;
+      return inst;
     },
   };
 })();

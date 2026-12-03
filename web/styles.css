@@ -1032,13 +1032,12 @@ p {
 .map-stage {
   position: relative;
   width: 100%;
-  height: clamp(440px, 66dvh, 760px);
+  height: clamp(430px, calc(100svh - 458px), 660px);
   overflow: hidden;
   border-top: 2px solid var(--ink);
   border-bottom: 1px solid var(--border);
   background: var(--surface-subtle);
   cursor: grab;
-  touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -1235,7 +1234,7 @@ p {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.4rem 0.6rem;
-  max-width: calc(100% - 4.75rem);
+  max-width: calc(100% - 1.3rem);
   padding: 0.4rem 0.7rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
@@ -1339,7 +1338,7 @@ p {
 
 .map-controls {
   position: absolute;
-  top: 0.65rem;
+  bottom: 2.35rem;
   right: 0.65rem;
   z-index: 8;
   display: flex;
@@ -1362,6 +1361,7 @@ p {
   color: var(--ink);
   display: inline-grid;
   place-items: center;
+  touch-action: manipulation;
   transition: background-color var(--dur-fast) var(--ease-out),
               transform var(--dur-fast) var(--ease-out);
 }
@@ -2674,8 +2674,8 @@ p {
 
   .map-tooltip {
     left: 0.65rem;
-    right: 0.65rem;
-    bottom: max(2.15rem, env(safe-area-inset-bottom, 0px));
+    right: 4.15rem;
+    bottom: max(2.35rem, env(safe-area-inset-bottom, 0px));
     max-width: none;
     justify-content: space-between;
   }
@@ -2723,7 +2723,7 @@ p {
   }
 
   .map-stage {
-    height: clamp(380px, 58dvh, 580px);
+    height: clamp(380px, 56svh, 540px);
   }
 
   .map-legend-hint {
