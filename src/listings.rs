@@ -838,7 +838,7 @@ pub(crate) fn parse_stuytown_json(json_text: &str) -> Result<Vec<RawListing>> {
             bedrooms: u.bedrooms,
             monthly_rent: rent,
             summary: Some(summary_parts.join(" · ")),
-            url: format!("https://www.stuytown.com/nyc-apartments-for-rent/unit/{spk}"),
+            url: format!("https://www.stuytown.com/nyc-apartments-for-rent/unit?unitSpk={spk}"),
             deadline: None,
         });
     }
@@ -1942,7 +1942,10 @@ mod tests {
         assert_eq!(list[0].unit.as_deref(), Some("0T-A"));
         assert_eq!(list[0].monthly_rent, Some(5905));
         assert_eq!(list[0].bedrooms, Some(2.0));
-        assert!(list[0].url.starts_with("https://www.stuytown.com/"));
+        assert_eq!(
+            list[0].url,
+            "https://www.stuytown.com/nyc-apartments-for-rent/unit?unitSpk=P~NYST31~B~287~U~0T-A"
+        );
     }
 
     #[test]

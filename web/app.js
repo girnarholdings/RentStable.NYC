@@ -139,7 +139,15 @@
 
   function safeExternalUrl(url) {
     if (typeof url !== 'string') return '#';
-    const trimmed = url.trim();
+    let trimmed = url.trim();
+    if (trimmed === 'https://hpdonline.nyc.gov/hpdonline/provide-address') {
+      trimmed = 'https://hpdonline.nyc.gov/hpdonline/';
+    } else if (trimmed.startsWith('https://www.stuytown.com/nyc-apartments-for-rent/unit/P~')) {
+      trimmed = trimmed.replace(
+        'https://www.stuytown.com/nyc-apartments-for-rent/unit/',
+        'https://www.stuytown.com/nyc-apartments-for-rent/unit?unitSpk='
+      );
+    }
     if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
       return trimmed;
     }
@@ -147,35 +155,27 @@
   }
 
   // ---- Smart External Listing Deep-Links (StreetEasy, Zillow, RentHop) ----
-  const SE_BORO_SLUGS = {
-    mn: 'new_york',
-    bk: 'brooklyn',
-    bx: 'bronx',
-    qn: 'queens',
-    si: 'staten_island',
-  };
-
-  const SE_WORD_MAP = {
-    w: 'west',
-    e: 'east',
-    n: 'north',
-    s: 'south',
-    ave: 'avenue',
-    av: 'avenue',
-    blvd: 'boulevard',
-    pl: 'place',
-    rd: 'road',
-    dr: 'drive',
-    pkwy: 'parkway',
-    ter: 'terrace',
-    terr: 'terrace',
-    sq: 'square',
-    ln: 'lane',
-    ct: 'court',
-    pk: 'park',
-    expy: 'expressway',
-    tpke: 'turnpike',
-    concourse: 'concourse',
+  const ADDR_WORD_MAP = {
+    w: 'West',
+    e: 'East',
+    n: 'North',
+    s: 'South',
+    ave: 'Avenue',
+    av: 'Avenue',
+    blvd: 'Boulevard',
+    pl: 'Place',
+    rd: 'Road',
+    dr: 'Drive',
+    pkwy: 'Parkway',
+    ter: 'Terrace',
+    terr: 'Terrace',
+    sq: 'Square',
+    ln: 'Lane',
+    ct: 'Court',
+    pk: 'Park',
+    expy: 'Expressway',
+    tpke: 'Turnpike',
+    concourse: 'Concourse',
   };
 
   const SAINT_NAMES = new Set(['marks', 'nicholas', 'johns', 'james', 'lukes', 'anns', 'pauls', 'george', 'claire', 'edwards', 'felix', 'raymond']);
@@ -188,7 +188,20 @@
       .replace(/\s+/g, ' ');
   }
 
-  function toStreetEasySlug(cleanAddr, boroCode) {
+  function formatOrdinal(numStr) {
+    const n = parseInt(numStr, 10);
+    if (!Number.isFinite(n) || n <= 0) return numStr;
+    const mod100 = n % 100;
+    if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+    switch (n % 10) {
+      case 1: return `${n}st`;
+      case 2: return `${n}nd`;
+      case 3: return `${n}rd`;
+      default: return `${n}th`;
+    }
+  }
+
+  function expandSearchAddress(cleanAddr) {
     const rawTokens = cleanAddr
       .toLowerCase()
       .replace(/[^a-z0-9\s-]/g, ' ')
@@ -197,72 +210,54 @@
 
     const out = [];
     for (let i = 0; i < rawTokens.length; i++) {
-      let tok = rawTokens[i];
+      const tok = rawTokens[i];
       if (i === 0) {
-        out.push(tok);
+        out.push(tok.toUpperCase());
         continue;
       }
-      const ordMatch = tok.match(/^(\d+)(st|nd|rd|th)$/);
+      const ordMatch = tok.match(/^(\d+)(st|nd|rd|th)?$/);
       if (ordMatch) {
-        out.push(ordMatch[1]);
+        const nextTok = rawTokens[i + 1] || '';
+        const isNumberedThoroughfare = !nextTok || /^(st|street|ave|av|avenue|pl|place|rd|road|dr|drive|blvd|boulevard|ter|terr|terrace|ct|court|ln|lane)$/.test(nextTok);
+        out.push(isNumberedThoroughfare ? formatOrdinal(ordMatch[1]) : ordMatch[1]);
         continue;
       }
       if (tok === 'st') {
         const nextTok = rawTokens[i + 1] || '';
-        out.push(SAINT_NAMES.has(nextTok) ? 'st' : 'street');
+        out.push(SAINT_NAMES.has(nextTok) ? 'St.' : 'Street');
         continue;
       }
-      if (Object.prototype.hasOwnProperty.call(SE_WORD_MAP, tok)) {
-        out.push(SE_WORD_MAP[tok]);
+      if (Object.prototype.hasOwnProperty.call(ADDR_WORD_MAP, tok)) {
+        out.push(ADDR_WORD_MAP[tok]);
         continue;
       }
-      out.push(tok);
+      out.push(tok.charAt(0).toUpperCase() + tok.slice(1));
     }
-
-    const boroSlug = SE_BORO_SLUGS[boroCode] || 'new_york';
-    return `${out.join('-')}-${boroSlug}`;
+    return out.join(' ');
   }
 
-  function buildExternalSearchLinks(addr, boroCode, zip, lat, lon) {
+  function buildExternalSearchLinks(addr, boroCode, zip) {
     const cleanAddr = cleanSearchAddress(addr);
+    const expandedAddr = expandSearchAddress(cleanAddr);
     const code = String(boroCode || '').toLowerCase();
     const boroName = (BOROUGHS[code] && BOROUGHS[code].name) || 'Manhattan';
-    const zillowCity = code === 'mn' ? 'New York' : boroName;
+    const cityName = code === 'mn' ? 'New York' : boroName;
     const cleanZip = String(zip || '').trim();
 
-    // 1. StreetEasy direct building slug
-    const streeteasy = `https://streeteasy.com/building/${toStreetEasySlug(cleanAddr, code)}`;
+    // Verified zero-404 DuckDuckGo !ducky redirects: resolves proprietary building marketing slugs
+    // (e.g. /building/the-carteret, /building/8-spruce, /building/41_15-44-street-sunnyside, Zillow /b/...-CpWJSp/)
+    // directly when indexed, and falls back gracefully to search results instead of 404ing on walkups.
+    const seQuery = `!ducky site:streeteasy.com/building ${expandedAddr} ${cityName} ${cleanZip}`.replace(/\s+/g, ' ').trim();
+    const zillowQuery = `!ducky site:zillow.com ${expandedAddr} ${cityName} NY ${cleanZip}`.replace(/\s+/g, ' ').trim();
+    const renthopQuery = `!ducky site:renthop.com/building ${expandedAddr} ${cityName} NY ${cleanZip}`.replace(/\s+/g, ' ').trim();
 
-    // 2. Zillow real rental searchQueryState + exact mapBounds when coordinates are available
-    const zillowState = {
-      userSearchTerm: `${cleanAddr}, ${zillowCity}, NY${cleanZip ? ' ' + cleanZip : ''}`,
-      isAllListingView: true,
-      filterState: {
-        fr: { value: true },
-        fsba: { value: false },
-        fsbo: { value: false },
-        nc: { value: false },
-        cmsn: { value: false },
-        auc: { value: false },
-        fore: { value: false },
-      },
+    return {
+      cleanAddr,
+      expandedAddr,
+      streeteasy: `https://duckduckgo.com/?q=${encodeURIComponent(seQuery)}`,
+      zillow: `https://duckduckgo.com/?q=${encodeURIComponent(zillowQuery)}`,
+      renthop: `https://duckduckgo.com/?q=${encodeURIComponent(renthopQuery)}`,
     };
-    const numLat = Number(lat);
-    const numLon = Number(lon);
-    if (Number.isFinite(numLat) && Number.isFinite(numLon) && numLat !== 0 && numLon !== 0) {
-      zillowState.mapBounds = {
-        west: Number((numLon - 0.0025).toFixed(6)),
-        east: Number((numLon + 0.0025).toFixed(6)),
-        south: Number((numLat - 0.002).toFixed(6)),
-        north: Number((numLat + 0.002).toFixed(6)),
-      };
-    }
-    const zillow = `https://www.zillow.com/homes/for_rent/?searchQueryState=${encodeURIComponent(JSON.stringify(zillowState))}`;
-
-    // 3. RentHop NYC rental search
-    const renthop = `https://www.renthop.com/search/nyc?q=${encodeURIComponent(`${cleanAddr} ${boroName}`)}&sort=hop_score`;
-
-    return { cleanAddr, streeteasy, zillow, renthop };
   }
 
   window.buildExternalSearchLinks = buildExternalSearchLinks;
@@ -1333,7 +1328,7 @@
         lat: row.lat,
         lon: row.lon,
         flags: row.flags,
-        hpdUrl: 'https://hpdonline.nyc.gov/hpdonline/provide-address',
+        hpdUrl: 'https://hpdonline.nyc.gov/hpdonline/',
       });
       renderDrawerRent(
         row.rentSrc ? { min: row.rentMin, max: row.rentMax, source: row.rentSrc, label: '' } : null
@@ -1383,7 +1378,7 @@
     subParts.push(`BBL ${bbl}`);
     dom.drawerSubtitle.textContent = subParts.join(' · ');
 
-    dom.drawerHpdLink.href = safeExternalUrl(hpdUrl || 'https://hpdonline.nyc.gov/hpdonline/provide-address');
+    dom.drawerHpdLink.href = safeExternalUrl(hpdUrl || 'https://hpdonline.nyc.gov/hpdonline/');
     dom.drawerCopyBblLabel.textContent = 'Copy BBL';
 
     // Always populate external listing search deep-links on every building

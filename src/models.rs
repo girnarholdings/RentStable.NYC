@@ -254,7 +254,7 @@ pub fn make_bldg_id(bbl: &str, seq_one_based: usize) -> String {
 pub fn make_hpd_url(hpd_building_id: Option<i64>, _bbl: &str) -> String {
     match hpd_building_id {
         Some(id) if id > 0 => format!("https://hpdonline.nyc.gov/hpdonline/building/{id}/overview"),
-        _ => "https://hpdonline.nyc.gov/hpdonline/provide-address".to_string(),
+        _ => "https://hpdonline.nyc.gov/hpdonline/".to_string(),
     }
 }
 
@@ -959,5 +959,14 @@ mod tests {
         assert_eq!(score_to_grade(42.0), "D");
         assert_eq!(score_to_grade(41.9), "F");
         assert_eq!(score_to_grade(0.0), "F");
+
+        assert_eq!(
+            make_hpd_url(Some(1065), "1000010001"),
+            "https://hpdonline.nyc.gov/hpdonline/building/1065/overview"
+        );
+        assert_eq!(
+            make_hpd_url(None, "1000010001"),
+            "https://hpdonline.nyc.gov/hpdonline/"
+        );
     }
 }
