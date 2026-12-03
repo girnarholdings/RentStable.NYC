@@ -84,6 +84,7 @@
       } catch (e) {}
     })();
   </script>
+  <link rel="stylesheet" href="./vendor/leaflet.min.css">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -366,10 +367,10 @@
         <!-- Map View Container -->
         <div id="map-view-wrap" class="map-view-wrap" hidden>
           <div id="map-stage" class="map-stage" role="region" aria-label="Interactive NYC rent-stabilized apartment map">
-            <div id="map-tile-layer" class="map-tile-layer" aria-hidden="true"></div>
+            <div id="map-tile-layer" class="map-tile-layer"></div>
             <canvas id="map-dot-canvas" class="map-dot-canvas" aria-hidden="true"></canvas>
             <div id="map-overlay-layer" class="map-overlay-layer" aria-hidden="true"></div>
-            <div id="map-card-layer" class="map-card-layer"></div>
+            <div id="map-card-layer" class="map-card-layer" aria-hidden="true"></div>
 
             <div class="map-legend" aria-live="polite">
               <span class="map-legend-item"><i class="ml-dot ml-dot-active" aria-hidden="true"></i>Active Listing</span>
@@ -608,6 +609,7 @@
     </div>
   </dialog>
 
+  <script src="./vendor/leaflet.min.js" defer></script>
   <script src="./map.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
