@@ -1271,19 +1271,47 @@ p {
   left: 0.65rem;
   bottom: 0.65rem;
   z-index: 9;
-  max-width: min(460px, calc(100% - 10rem));
-  padding: 0.4rem 0.65rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  max-width: min(560px, calc(100% - 10rem));
+  padding: 0.42rem 0.68rem;
   border-radius: var(--radius-sm);
   background: var(--ink);
   color: var(--bg);
   font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 600;
-  pointer-events: none;
+  pointer-events: auto;
 }
 
 .map-tooltip[hidden] {
   display: none;
+}
+
+.map-tip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-tip-link {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  padding: 0.22rem 0.48rem;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--bg);
+  text-decoration: none;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+[data-theme="dark"] .map-tip-link {
+  background: rgba(15, 23, 42, 0.16);
 }
 
 .map-controls {
@@ -2001,6 +2029,57 @@ p {
   margin-left: auto;
 }
 
+/* External Listing Search Deep-Links Strip (Always Visible) */
+.drawer-search-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.75rem;
+  padding: 0.55rem 1.25rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.search-links-label {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.search-links-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.ext-search-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 44px;
+  padding: 0.3rem 0.68rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out),
+              transform var(--dur-fast) var(--ease-out);
+}
+
+.ext-search-link:active {
+  transform: scale(0.97);
+}
+
 .drawer-body {
   flex: 1;
   overflow-y: auto;
@@ -2459,6 +2538,7 @@ p {
 @media (hover: hover) and (pointer: fine) {
   .icon-btn:hover,
   .secondary-btn:hover,
+  .ext-search-link:hover,
   .top-rated-btn:not([aria-pressed="true"]):hover,
   .toggle-btn:not([aria-pressed="true"]):hover {
     background-color: var(--surface-hover);
@@ -2682,6 +2762,7 @@ p {
 
   .drawer-header,
   .drawer-actions-bar,
+  .drawer-search-links,
   .drawer-body {
     padding-left: 0.95rem;
     padding-right: 0.95rem;

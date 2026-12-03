@@ -34,7 +34,7 @@ RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-St
 
 ---
 
-## Key Capabilities (v0.5)
+## Key Capabilities (v0.6)
 
 ### 1. Natural-Language Edge AI Search (`POST /api/ai-search`)
 - **Free Cloudflare Workers AI (`@cf/meta/llama-3.2-3b-instruct`)**: [`functions/api/ai-search.js`](functions/api/ai-search.js) parses natural-language renter queries (e.g. `"clean apartment near union square under 3500 no rats map"`) into validated structured filters (borough, canonical neighborhood or landmark + walking radius, rent range, grades, hazard/pest/heat flags, sort, and List/Map view) while keeping `<1 ms` instant local keystroke search for streets, ZIPs, and 10-digit BBLs.
@@ -56,9 +56,10 @@ RentStable.NYC ingests the official NYS Homes & Community Renewal (DHCR) Rent-St
   2. **`LAST`** — preserved historical rent from the most recently deactivated listing in that building;
   3. **`ZIP`** — official Zillow Research Observed Rent Index (**ZORI**) NYC ZIP benchmark (`435` NY ZIPs).
 
-### 4. Neighborhood Grouping & Famous NYC Landmark Walking Filters
+### 4. Neighborhood Grouping, Landmark Proximity & Smart External Deep-Links
 - **98 NYC Neighborhoods (`100%` coverage)** & **PLUTO Coordinates (`99.88%` coverage)**: Filter or group buildings dynamically by neighborhood (`Little Italy / Nolita`, `West Village`, `East Village`, `Chelsea`, `Hell's Kitchen`, `Union Square / Gramercy`, `Financial District`, `Upper West Side`, `Williamsburg`, `Astoria`, `LIC`, etc.).
 - **18 Famous NYC Landmarks (`<2 ms` walking-radius filter)**: One-click `0.25 mi` / `0.5 mi` / `1.0 mi` proximity filter and walking-time readout (`0.2 mi · 4m walk`) around **Penn Station**, **Port Authority**, **Union Square**, **W 4th St**, **Wall Street**, **Little Italy**, **Grand Central**, **Times Square**, **Central Park South**, **Columbia Univ.**, **Williamsburg**, **Downtown BK / Barclays**, **Prospect Park**, **Astoria**, **LIC / Court Sq**, **Flushing**, **Yankee Stadium**, and **St. George Ferry**.
+- **Smart Portal Deep-Links (`StreetEasy ↗`, `Zillow ↗`, `RentHop ↗`)**: Every building across the Map View and Inspector Drawer includes normalized address search links alongside `HPD Online ↗` and any direct Tier 1 open listings.
 
 ---
 
@@ -152,7 +153,9 @@ Unit templates in [`deploy/`](deploy/):
 - [x] **v0.3 — Civic Broadsheet Redesign, `0–10` Health Meters, 100% Rent Estimates & Landmark Proximity**: Positive `0–10` pillar health meters, 5 Tier 1 connectors (`269` live listings / `103` buildings), Zillow ZORI + historical rent benchmarks, `98` NYC neighborhoods, and `18` famous NYC landmark walking-radius filters.
 - [x] **v0.4 — Est. Rent Dual-Range Filter & Zero-Dependency 60fps Apartment Map**: Sub-millisecond rent range slider + interactive slippy map (`List | Map`) with green active-listing cards, grey est-rent cards, `beds_mask` progressive zoom detail, and 2D collision culling.
 - [x] **v0.5 — Production `rentstable.nyc` Domain, Cloudflare Workers AI Search & iPhone Polish**: Custom `rentstable.nyc` edge deployment, `POST /api/ai-search` (`@cf/meta/llama-3.2-3b-instruct` + deterministic fallback), and safe-area / 16px-input iPhone UX polish.
-- [ ] **v0.6 — Tier 2 Licensed Broker Feeds (`REBNY RLS` / `RentCast`)**: Optional API-key connectors extending live unit availability across broker-represented rent-stabilized buildings citywide (see [`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)).
+- [x] **v0.6 — Smart External Deep-Links**: Normalized one-click **StreetEasy**, **Zillow**, and **RentHop** search links on every building across Map View and the Inspector Drawer.
+- [ ] **Future Branch — Companion Chrome Extension**: Overlay RentStable.NYC `A`–`F` livability badges, `0–10` health meters, and HPD violation summaries inline while browsing external NYC rental portals (tabled for a dedicated feature branch).
+- [ ] **Future — Tier 2 Licensed Broker Feeds (`REBNY RLS` / `RentCast`)**: Optional API-key connectors extending live unit availability across broker-represented rent-stabilized buildings citywide (see [`docs/OPEN_LISTINGS_AUDIT.md`](docs/OPEN_LISTINGS_AUDIT.md)).
 
 ---
 

@@ -458,10 +458,13 @@
           : '';
         const bedsSpan = beds ? `<span class="mc-beds">${escapeHtml(beds)}</span>` : '';
         const titleAttr = `${r.addr} (${r.nbhd || r.boroName}) · Grade ${r.grade} (${r.score.toFixed(1)}/100)`;
+        const seUrl = typeof window.buildExternalSearchLinks === 'function'
+          ? window.buildExternalSearchLinks(r.addr, r.boro, r.zip).streeteasy
+          : `https://streeteasy.com/search?utf8=%E2%9C%93&search=${encodeURIComponent(r.addr + ', ' + r.boroName + ', NY ' + (r.zip || ''))}`;
 
         cardChunks.push(
           `<button type="button" class="${cls}${sel}" data-id="${escapeHtml(r.id)}" data-bbl="${escapeHtml(r.bbl)}" ` +
-          `data-tip="${escapeHtml(titleAttr)}" title="${escapeHtml(titleAttr)}" ` +
+          `data-tip="${escapeHtml(titleAttr)}" data-se="${escapeHtml(seUrl)}" title="${escapeHtml(titleAttr)}" ` +
           `style="transform:translate3d(${Math.round(pt.sx)}px, ${Math.round(pt.sy)}px, 0) translate(-50%, -50%)">` +
             `<span class="mc-price">${escapeHtml(price)}</span>` +
             bedsSpan +
@@ -516,7 +519,7 @@
       const stage = this.stage;
 
       stage.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('.map-controls') || e.target.closest('.map-legend') || e.target.closest('.map-card')) {
+        if (e.target.closest('.map-controls') || e.target.closest('.map-legend') || e.target.closest('.map-card') || e.target.closest('.map-tooltip')) {
           return;
         }
         stage.setPointerCapture(e.pointerId);
@@ -589,33 +592,46 @@
         this.zoomBy(1.2, e.clientX - rect.left, e.clientY - rect.top);
       });
 
-      // Card click -> open Inspector Drawer
+      // Card click -> pin preview bar with StreetEasy quick-link + open Inspector Drawer
       this.cardLayer.addEventListener('click', (e) => {
         const btn = e.target.closest('.map-card');
         if (!btn) return;
         e.stopPropagation();
+        this.showTooltipForCard(btn);
         if (this.onSelectBuilding) {
           this.onSelectBuilding(btn.dataset.id, btn.dataset.bbl);
         }
       });
 
-      // Hover tooltip on map cards (fine pointer only)
+      // Hover preview bar with direct StreetEasy quick-link (stops propagation cleanly)
       this.cardLayer.addEventListener('pointerover', (e) => {
         const btn = e.target.closest('.map-card');
-        if (!btn || !this.tooltipEl) return;
-        this.tooltipEl.textContent = btn.dataset.tip || '';
-        this.tooltipEl.hidden = false;
+        if (!btn) return;
+        this.showTooltipForCard(btn);
       });
 
-      this.cardLayer.addEventListener('pointerout', (e) => {
-        const btn = e.target.closest('.map-card');
-        if (!btn || !this.tooltipEl) return;
-        this.tooltipEl.hidden = true;
-      });
+      if (this.tooltipEl) {
+        this.tooltipEl.addEventListener('click', (e) => {
+          if (e.target.closest('.map-tip-link')) {
+            e.stopPropagation();
+          }
+        });
+      }
 
       window.addEventListener('resize', () => {
         if (this.visible) this.scheduleRender();
       }, { passive: true });
+    }
+
+    showTooltipForCard(btn) {
+      if (!this.tooltipEl || !btn) return;
+      const tip = btn.dataset.tip || '';
+      const se = btn.dataset.se || '';
+      const linkHtml = se
+        ? `<a class="map-tip-link" href="${escapeHtml(se)}" target="_blank" rel="noopener noreferrer">StreetEasy ↗</a>`
+        : '';
+      this.tooltipEl.innerHTML = `<span class="map-tip-text">${escapeHtml(tip)}</span>${linkHtml}`;
+      this.tooltipEl.hidden = false;
     }
   }
 
