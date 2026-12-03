@@ -459,8 +459,8 @@
         const bedsSpan = beds ? `<span class="mc-beds">${escapeHtml(beds)}</span>` : '';
         const titleAttr = `${r.addr} (${r.nbhd || r.boroName}) · Grade ${r.grade} (${r.score.toFixed(1)}/100)`;
         const seUrl = typeof window.buildExternalSearchLinks === 'function'
-          ? window.buildExternalSearchLinks(r.addr, r.boro, r.zip).streeteasy
-          : `https://streeteasy.com/search?utf8=%E2%9C%93&search=${encodeURIComponent(r.addr + ', ' + r.boroName + ', NY ' + (r.zip || ''))}`;
+          ? window.buildExternalSearchLinks(r.addr, r.boro, r.zip, r.lat, r.lon).streeteasy
+          : 'https://streeteasy.com/';
 
         cardChunks.push(
           `<button type="button" class="${cls}${sel}" data-id="${escapeHtml(r.id)}" data-bbl="${escapeHtml(r.bbl)}" ` +

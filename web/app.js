@@ -147,6 +147,39 @@
   }
 
   // ---- Smart External Listing Deep-Links (StreetEasy, Zillow, RentHop) ----
+  const SE_BORO_SLUGS = {
+    mn: 'new_york',
+    bk: 'brooklyn',
+    bx: 'bronx',
+    qn: 'queens',
+    si: 'staten_island',
+  };
+
+  const SE_WORD_MAP = {
+    w: 'west',
+    e: 'east',
+    n: 'north',
+    s: 'south',
+    ave: 'avenue',
+    av: 'avenue',
+    blvd: 'boulevard',
+    pl: 'place',
+    rd: 'road',
+    dr: 'drive',
+    pkwy: 'parkway',
+    ter: 'terrace',
+    terr: 'terrace',
+    sq: 'square',
+    ln: 'lane',
+    ct: 'court',
+    pk: 'park',
+    expy: 'expressway',
+    tpke: 'turnpike',
+    concourse: 'concourse',
+  };
+
+  const SAINT_NAMES = new Set(['marks', 'nicholas', 'johns', 'james', 'lukes', 'anns', 'pauls', 'george', 'claire', 'edwards', 'felix', 'raymond']);
+
   function cleanSearchAddress(addr) {
     if (!addr) return '';
     return String(addr)
@@ -155,28 +188,79 @@
       .replace(/\s+/g, ' ');
   }
 
-  function toZillowSlug(str) {
-    return String(str)
-      .trim()
-      .replace(/[^A-Za-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
+  function toStreetEasySlug(cleanAddr, boroCode) {
+    const rawTokens = cleanAddr
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+
+    const out = [];
+    for (let i = 0; i < rawTokens.length; i++) {
+      let tok = rawTokens[i];
+      if (i === 0) {
+        out.push(tok);
+        continue;
+      }
+      const ordMatch = tok.match(/^(\d+)(st|nd|rd|th)$/);
+      if (ordMatch) {
+        out.push(ordMatch[1]);
+        continue;
+      }
+      if (tok === 'st') {
+        const nextTok = rawTokens[i + 1] || '';
+        out.push(SAINT_NAMES.has(nextTok) ? 'st' : 'street');
+        continue;
+      }
+      if (Object.prototype.hasOwnProperty.call(SE_WORD_MAP, tok)) {
+        out.push(SE_WORD_MAP[tok]);
+        continue;
+      }
+      out.push(tok);
+    }
+
+    const boroSlug = SE_BORO_SLUGS[boroCode] || 'new_york';
+    return `${out.join('-')}-${boroSlug}`;
   }
 
-  function buildExternalSearchLinks(addr, boroCode, zip) {
+  function buildExternalSearchLinks(addr, boroCode, zip, lat, lon) {
     const cleanAddr = cleanSearchAddress(addr);
     const code = String(boroCode || '').toLowerCase();
     const boroName = (BOROUGHS[code] && BOROUGHS[code].name) || 'Manhattan';
     const zillowCity = code === 'mn' ? 'New York' : boroName;
     const cleanZip = String(zip || '').trim();
 
-    const seQuery = `${cleanAddr}, ${boroName}, NY${cleanZip ? ' ' + cleanZip : ''}`;
-    const streeteasy = `https://streeteasy.com/search?utf8=%E2%9C%93&search=${encodeURIComponent(seQuery)}`;
+    // 1. StreetEasy direct building slug
+    const streeteasy = `https://streeteasy.com/building/${toStreetEasySlug(cleanAddr, code)}`;
 
-    const zillowRaw = `${cleanAddr} ${zillowCity} NY${cleanZip ? ' ' + cleanZip : ''}`;
-    const zillow = `https://www.zillow.com/homes/for_rent/${toZillowSlug(zillowRaw)}_rb/`;
+    // 2. Zillow real rental searchQueryState + exact mapBounds when coordinates are available
+    const zillowState = {
+      userSearchTerm: `${cleanAddr}, ${zillowCity}, NY${cleanZip ? ' ' + cleanZip : ''}`,
+      isAllListingView: true,
+      filterState: {
+        fr: { value: true },
+        fsba: { value: false },
+        fsbo: { value: false },
+        nc: { value: false },
+        cmsn: { value: false },
+        auc: { value: false },
+        fore: { value: false },
+      },
+    };
+    const numLat = Number(lat);
+    const numLon = Number(lon);
+    if (Number.isFinite(numLat) && Number.isFinite(numLon) && numLat !== 0 && numLon !== 0) {
+      zillowState.mapBounds = {
+        west: Number((numLon - 0.0025).toFixed(6)),
+        east: Number((numLon + 0.0025).toFixed(6)),
+        south: Number((numLat - 0.002).toFixed(6)),
+        north: Number((numLat + 0.002).toFixed(6)),
+      };
+    }
+    const zillow = `https://www.zillow.com/homes/for_rent/?searchQueryState=${encodeURIComponent(JSON.stringify(zillowState))}`;
 
-    const rhQuery = `${cleanAddr}, ${boroName}`;
-    const renthop = `https://www.renthop.com/search/nyc?q=${encodeURIComponent(rhQuery)}`;
+    // 3. RentHop NYC rental search
+    const renthop = `https://www.renthop.com/search/nyc?q=${encodeURIComponent(`${cleanAddr} ${boroName}`)}&sort=hop_score`;
 
     return { cleanAddr, streeteasy, zillow, renthop };
   }
@@ -1246,6 +1330,8 @@
         boroName: row.boroName,
         zip: row.zip,
         bbl: row.bbl,
+        lat: row.lat,
+        lon: row.lon,
         flags: row.flags,
         hpdUrl: 'https://hpdonline.nyc.gov/hpdonline/provide-address',
       });
@@ -1282,7 +1368,7 @@
     }
   }
 
-  function populateDrawerHeader({ addr, grade, score, nbhd, boroCode, boroName, zip, bbl, flags, hpdUrl, distText }) {
+  function populateDrawerHeader({ addr, grade, score, nbhd, boroCode, boroName, zip, bbl, lat, lon, flags, hpdUrl, distText }) {
     const pct = Math.max(0, Math.min(100, Number(score) || 0)) / 100;
     dom.drawerGradeRing.className = `grade-ring ${gradeClass(grade)}`;
     dom.drawerRingArc.setAttribute('stroke-dashoffset', (RING_CIRCUMFERENCE * (1 - pct)).toFixed(2));
@@ -1301,7 +1387,7 @@
     dom.drawerCopyBblLabel.textContent = 'Copy BBL';
 
     // Always populate external listing search deep-links on every building
-    const extLinks = buildExternalSearchLinks(addr, boroCode || state.activeBoro, zip);
+    const extLinks = buildExternalSearchLinks(addr, boroCode || state.activeBoro, zip, lat, lon);
     if (dom.drawerLinkStreetEasy) dom.drawerLinkStreetEasy.href = extLinks.streeteasy;
     if (dom.drawerLinkZillow) dom.drawerLinkZillow.href = extLinks.zillow;
     if (dom.drawerLinkRentHop) dom.drawerLinkRentHop.href = extLinks.renthop;
@@ -1456,6 +1542,8 @@
       boroName,
       zip: bldg.zip || lot.zip,
       bbl: lot.bbl,
+      lat: lot.lat,
+      lon: lot.lon,
       flags: bldg.flags,
       hpdUrl: bldg.hpd_url,
       distText,
