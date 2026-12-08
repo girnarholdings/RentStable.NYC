@@ -85,8 +85,8 @@
     })();
   </script>
   <link rel="alternate" type="application/rss+xml" title="RentStable.NYC Grade A/B Open Listings RSS" href="./drops.xml">
-  <link rel="stylesheet" href="./vendor/leaflet.min.css?v=1.1.0">
-  <link rel="stylesheet" href="./styles.css?v=1.1.0">
+  <link rel="stylesheet" href="./vendor/leaflet.min.css?v=1.1.1">
+  <link rel="stylesheet" href="./styles.css?v=1.1.1">
 </head>
 <body>
   <a class="skip-link" href="#workspace-main">Skip to apartment map</a>
@@ -187,7 +187,15 @@
             <span id="filters-active-badge" class="filters-badge tabular" hidden>0</span>
           </button>
 
-          <a href="./rankings.html" class="topbar-link rankings-nav-link" title="Best Gems & Worst Offenders Borough Rankings">
+          <a href="./rankings.html" class="topbar-link topbar-ghost rankings-nav-link" title="Best Gems & Worst Offenders Borough Rankings">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/>
+              <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/>
+              <path d="M4 22h16"/>
+              <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/>
+              <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/>
+              <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>
+            </svg>
             <span>Rankings</span>
           </a>
         </div>
@@ -205,7 +213,7 @@
             </button>
           </div>
 
-          <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle dark mode" aria-pressed="false">
+          <button type="button" id="theme-toggle" class="icon-btn topbar-ghost" aria-label="Toggle dark mode" aria-pressed="false">
             <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="4"/>
               <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
@@ -217,16 +225,57 @@
         </div>
       </div>
 
-      <!-- Collapsible Filters Tray (Collapsed by default so map owns ~93% of viewport) -->
+      <!-- Prominent Frosted Quick Presets Discovery Strip (Always accessible on Map & List views) -->
+      <div id="discovery-presets-bar" class="discovery-presets-bar" role="region" aria-label="Quick-start apartment presets">
+        <div class="discovery-presets-inner">
+          <div class="discovery-chips" role="group" aria-label="Quick presets">
+            <span class="discovery-label">Quick views</span>
+            <button type="button" class="preset-chip preset-chip-emerald" data-preset="grade_a_live" aria-pressed="false">
+              <span class="preset-dot" aria-hidden="true"></span>
+              <span>Grade A · Available Now</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="under_3500" aria-pressed="false">
+              <span class="preset-glyph" aria-hidden="true">$</span>
+              <span>Under $3,500</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="near_l" aria-pressed="false">
+              <span class="mta-bullet mta-bullet-xs mta-silver" aria-hidden="true">L</span>
+              <span>Near L Train</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="astoria_gems" aria-pressed="false">
+              <svg class="preset-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              <span>Astoria Gems</span>
+            </button>
+          </div>
+          <div class="discovery-meta">
+            <span id="map-legend-freshness" class="discovery-freshness tabular"></span>
+            <a href="./drops.xml" class="rss-inline-link" target="_blank" rel="noopener noreferrer" title="Daily RSS feed of Grade A & B open listings">RSS Drops ↗</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Collapsible Filters Tray (Collapsed by default so map owns full viewport) -->
       <section id="filters-panel" class="filters-panel" aria-label="Building filters" hidden>
         <div class="filters-panel-inner">
           <!-- One-Click Starter Presets -->
           <div class="starter-presets-row" role="group" aria-label="Quick-start search presets">
             <span class="presets-label">Quick Presets</span>
-            <button type="button" class="preset-chip" data-preset="grade_a_live">Grade A · Available Now</button>
-            <button type="button" class="preset-chip" data-preset="under_2500">Under $2,500</button>
-            <button type="button" class="preset-chip" data-preset="near_l">Near L Train</button>
-            <button type="button" class="preset-chip" data-preset="astoria_gems">Astoria Gems</button>
+            <button type="button" class="preset-chip preset-chip-emerald" data-preset="grade_a_live" aria-pressed="false">
+              <span class="preset-dot" aria-hidden="true"></span>
+              <span>Grade A · Available Now</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="under_3500" aria-pressed="false">
+              <span class="preset-glyph" aria-hidden="true">$</span>
+              <span>Under $3,500</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="near_l" aria-pressed="false">
+              <span class="mta-bullet mta-bullet-xs mta-silver" aria-hidden="true">L</span>
+              <span>Near L Train</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="astoria_gems" aria-pressed="false">
+              <svg class="preset-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              <span>Astoria Gems</span>
+            </button>
           </div>
 
           <div class="filters-grid">
@@ -446,19 +495,7 @@
             <span class="map-legend-sep" aria-hidden="true">·</span>
             <span id="map-legend-stats" class="map-legend-stats tabular">Loading…</span>
             <span class="map-legend-sep map-legend-sep-hint" aria-hidden="true">·</span>
-            <span id="map-legend-freshness" class="map-legend-freshness tabular"></span>
-            <a href="./drops.xml" class="map-legend-rss" target="_blank" rel="noopener noreferrer" title="Daily RSS feed of Grade A & B open listings">RSS Drops ↗</a>
-            <span class="map-legend-sep map-legend-sep-hint" aria-hidden="true">·</span>
             <span id="map-legend-hint" class="map-legend-hint">Zoom in for beds &amp; grade</span>
-          </div>
-
-          <!-- Slim Dismissible Floating Starter Presets Bar (Auto-hides once any filter is active) -->
-          <div id="map-presets-bar" class="map-presets-bar" role="group" aria-label="Quick-start presets">
-            <button type="button" class="preset-chip preset-chip-map" data-preset="grade_a_live">Grade A · Available Now</button>
-            <button type="button" class="preset-chip preset-chip-map" data-preset="under_2500">Under $2,500</button>
-            <button type="button" class="preset-chip preset-chip-map" data-preset="near_l">Near L Train</button>
-            <button type="button" class="preset-chip preset-chip-map" data-preset="astoria_gems">Astoria Gems</button>
-            <button type="button" id="map-presets-dismiss" class="presets-dismiss-btn" aria-label="Dismiss quick presets">×</button>
           </div>
 
           <div id="map-tooltip" class="map-tooltip" role="status" hidden></div>
@@ -828,8 +865,8 @@
     </div>
   </dialog>
 
-  <script src="./vendor/leaflet.min.js?v=1.1.0" defer></script>
-  <script src="./map.js?v=1.1.0" defer></script>
-  <script src="./app.js?v=1.1.0" defer></script>
+  <script src="./vendor/leaflet.min.js?v=1.1.1" defer></script>
+  <script src="./map.js?v=1.1.1" defer></script>
+  <script src="./app.js?v=1.1.1" defer></script>
 </body>
 </html>

@@ -457,7 +457,7 @@
 
     selectedId: null,
     initialBbl: null,
-    presetsDismissed: false,
+    activePreset: '',
     acItems: [],
     acIndex: -1,
     renderVersion: 0,
@@ -1395,9 +1395,12 @@
     if (dom.filtersToggleBtn) {
       dom.filtersToggleBtn.classList.toggle('has-active', trayCount > 0);
     }
-    if (dom.mapPresetsBar) {
-      dom.mapPresetsBar.hidden = state.presetsDismissed || hasActiveFilters() || Boolean(state.selectedId);
+    if (!hasActiveFilters()) {
+      state.activePreset = '';
     }
+    document.querySelectorAll('.preset-chip[data-preset]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(Boolean(state.activePreset) && btn.dataset.preset === state.activePreset));
+    });
     dom.clearFiltersBtn.hidden = !hasActiveFilters() && !state.groupByNbhd;
   }
 
@@ -2257,6 +2260,7 @@
     state.groupByNbhd = false;
     state.topRatedMode = false;
     state.savedBeforeTopRated = null;
+    state.activePreset = '';
     state.grades.clear();
     state.subwayMask = 0;
     for (const k in state.toggles) state.toggles[k] = false;
@@ -2492,14 +2496,19 @@
   }
 
   async function applyPreset(presetId) {
+    if (state.activePreset === presetId) {
+      state.activePreset = '';
+      resetAllFilters();
+      return;
+    }
     const presets = {
       grade_a_live: {
         filters: { grades: ['A'], flags: { open_listings: true } },
         summary: 'Grade A · Available Now',
       },
-      under_2500: {
-        filters: { rent_max: 2500 },
-        summary: 'Est. Rent ≤ $2,500',
+      under_3500: {
+        filters: { rent_max: 3500 },
+        summary: 'Est. Rent ≤ $3,500',
       },
       near_l: {
         filters: { subway_lines: ['L'] },
@@ -2513,6 +2522,8 @@
     const p = presets[presetId];
     if (!p) return;
     await applyStructuredFilters(p.filters, p.summary, 'Preset');
+    state.activePreset = presetId;
+    syncControlsUI();
   }
 
   async function runAiSearch(explicitQuery) {
@@ -2566,6 +2577,7 @@
     for (const k in state.toggles) state.toggles[k] = false;
     state.topRatedMode = false;
     state.savedBeforeTopRated = null;
+    state.activePreset = '';
     if (state.sortBy === 'distance_asc') {
       state.sortBy = state.sortBeforeLandmark || 'score_desc';
     }
@@ -2748,12 +2760,6 @@
     document.querySelectorAll('.preset-chip[data-preset]').forEach((btn) => {
       btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
     });
-    if (dom.mapPresetsDismiss) {
-      dom.mapPresetsDismiss.addEventListener('click', () => {
-        state.presetsDismissed = true;
-        if (dom.mapPresetsBar) dom.mapPresetsBar.hidden = true;
-      });
-    }
 
     dom.aiStatusReset.addEventListener('click', resetAllFilters);
 
