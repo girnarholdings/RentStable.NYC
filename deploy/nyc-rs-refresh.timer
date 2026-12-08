@@ -1,9 +1,9 @@
 [Unit]
-Description=Weekly timer for NYC Rent-Stabilized Livability Index Refresh
+Description=Weekly Sunday 04:00 AM timer for RentStable.NYC Full DHCR + HPD + Subway Refresh
 
 [Timer]
-OnCalendar=Sun *-*-* 05:30:00
-RandomizedDelaySec=15min
+OnCalendar=Sun *-*-* 04:00:00
+RandomizedDelaySec=10min
 Persistent=true
 Unit=nyc-rs-refresh.service
 

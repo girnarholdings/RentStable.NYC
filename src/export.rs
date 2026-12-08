@@ -1,12 +1,15 @@
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsStr;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use rayon::prelude::*;
 use rusqlite::{Connection, params};
+use serde::Serialize;
 
 use crate::db;
 use crate::models::{
@@ -27,6 +30,43 @@ const MAX_BEDBUGS_PER_BLDG: usize = 2;
 const MAX_LISTINGS_PER_BLDG: usize = 40;
 const MAX_VIOLATION_DESC_CHARS: usize = 100;
 const LEADERBOARD_LIMIT: usize = 20;
+const RANKINGS_LIMIT: usize = 25;
+const RSS_DROPS_LIMIT: usize = 100;
+
+#[derive(Debug, Serialize)]
+struct RankingsFile {
+    generated_at: String,
+    boroughs: BTreeMap<String, BoroughRankings>,
+}
+
+#[derive(Debug, Serialize)]
+struct BoroughRankings {
+    best_gems: Vec<RankingEntry>,
+    best_available: Vec<RankingEntry>,
+    worst_offenders: Vec<RankingEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct RankingEntry {
+    bbl: String,
+    id: String,
+    addr: String,
+    boro: String,
+    nbhd: String,
+    zip: String,
+    units: u32,
+    score: f32,
+    grade: String,
+    open_c: u32,
+    heat: u32,
+    pests: u32,
+    bedbugs: u32,
+    rent_min: u32,
+    rent_max: u32,
+    rent_source: u8,
+    open_count: usize,
+    subway_mask: u32,
+}
 
 #[derive(Debug, Clone)]
 pub struct ExportReport {
@@ -734,11 +774,31 @@ fn export_db_impl(
     total_stats.median_score = tot_med;
     total_stats.mean_score = tot_mean;
 
+    let generated_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
     let meta = MetaFile {
-        generated_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+        generated_at: generated_at.clone(),
         dhcr_year: 2025,
         totals: total_stats,
         boroughs: boroughs_meta,
+    };
+
+    // 7b. Build v1.1 rankings.json (all + 5 boroughs) & drops.xml (RSS 2.0 Grade A/B feed)
+    let rankings = build_rankings_file(
+        &generated_at,
+        &bldgs,
+        &lots_by_bbl,
+        &rent_ranges,
+        &raw_listing_counts,
+    );
+    let drops_xml = build_drops_rss_xml(&bldgs, &lots_by_bbl, &active_by_bldg);
+    let drops_path = if out_dir.file_name() == Some(OsStr::new("data")) {
+        out_dir
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(out_dir)
+            .join("drops.xml")
+    } else {
+        out_dir.join("drops.xml")
     };
 
     // 8. Assemble 256 detail buckets keyed by 10-digit parent BBL
@@ -850,10 +910,13 @@ fn export_db_impl(
         );
     }
 
-    // 9. Write meta.json, 5 borough shards, and 256 detail buckets in parallel
+    // 9. Write meta.json, rankings.json, drops.xml, 5 borough shards, and 256 detail buckets in parallel
     let (r1, r2) = rayon::join(
         || -> Result<()> {
             write_json_compact(&out_dir.join("meta.json"), &meta)?;
+            write_json_compact(&out_dir.join("rankings.json"), &rankings)?;
+            fs::write(&drops_path, drops_xml.as_bytes())
+                .with_context(|| format!("failed to write {}", drops_path.display()))?;
             borough_shards.par_iter().try_for_each(|(boro, shard)| {
                 let path = out_dir.join(boro.shard_filename());
                 write_json_compact(&path, shard)
@@ -1172,6 +1235,280 @@ fn write_json_compact<T: serde::Serialize>(path: &Path, value: &T) -> Result<()>
         .with_context(|| format!("failed to serialize JSON for {}", path.display()))?;
     fs::write(path, bytes).with_context(|| format!("failed to write {}", path.display()))?;
     Ok(())
+}
+
+fn build_rankings_file(
+    generated_at: &str,
+    bldgs: &[ScoredBuilding],
+    lots_by_bbl: &HashMap<u64, LotRow>,
+    rent_ranges: &[(u32, u32, u8, u8)],
+    raw_listing_counts: &[usize],
+) -> RankingsFile {
+    let make_entry = |idx: usize| -> RankingEntry {
+        let b = &bldgs[idx];
+        let boro = Borough::from_id(b.borough).unwrap_or(Borough::Manhattan);
+        let lot_opt = parse_bbl_u64(&b.bbl).and_then(|num| lots_by_bbl.get(&num));
+        let (rent_min, rent_max, rent_src, _) = rent_ranges[idx];
+        RankingEntry {
+            bbl: b.bbl.clone(),
+            id: b.bldg_id.clone(),
+            addr: b.primary_address.clone(),
+            boro: boro.code().to_string(),
+            nbhd: lot_opt
+                .and_then(|l| l.neighborhood.clone())
+                .unwrap_or_default(),
+            zip: b.zipcode.clone(),
+            units: b.registered_units,
+            score: b.score,
+            grade: b.grade.clone(),
+            open_c: b.open_c,
+            heat: b.heat_recent,
+            pests: b.pests_recent,
+            bedbugs: b.bedbug_infested,
+            rent_min,
+            rent_max,
+            rent_source: rent_src,
+            open_count: raw_listing_counts[idx],
+            subway_mask: lot_opt.map(|l| l.subway_mask).unwrap_or(0),
+        }
+    };
+
+    let build_for_indices = |pool: &[usize]| -> BoroughRankings {
+        let mut gems: Vec<usize> = pool
+            .iter()
+            .copied()
+            .filter(|&i| bldgs[i].registered_units >= 20)
+            .collect();
+        gems.sort_by(|&ia, &ib| {
+            let a = &bldgs[ia];
+            let b = &bldgs[ib];
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| a.open_c.cmp(&b.open_c))
+                .then_with(|| b.registered_units.cmp(&a.registered_units))
+                .then_with(|| a.bldg_id.cmp(&b.bldg_id))
+        });
+        gems.truncate(RANKINGS_LIMIT);
+
+        let mut avail: Vec<usize> = pool
+            .iter()
+            .copied()
+            .filter(|&i| (bldgs[i].flags & flags::HAS_OPEN_LISTING) != 0)
+            .collect();
+        avail.sort_by(|&ia, &ib| {
+            let a = &bldgs[ia];
+            let b = &bldgs[ib];
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| a.open_c.cmp(&b.open_c))
+                .then_with(|| raw_listing_counts[ib].cmp(&raw_listing_counts[ia]))
+                .then_with(|| b.registered_units.cmp(&a.registered_units))
+                .then_with(|| a.bldg_id.cmp(&b.bldg_id))
+        });
+        avail.truncate(RANKINGS_LIMIT);
+
+        let mut worst: Vec<usize> = pool
+            .iter()
+            .copied()
+            .filter(|&i| bldgs[i].open_c > 0)
+            .collect();
+        worst.sort_by(|&ia, &ib| {
+            let a = &bldgs[ia];
+            let b = &bldgs[ib];
+            a.score
+                .total_cmp(&b.score)
+                .then_with(|| b.open_c.cmp(&a.open_c))
+                .then_with(|| b.registered_units.cmp(&a.registered_units))
+                .then_with(|| a.bldg_id.cmp(&b.bldg_id))
+        });
+        worst.truncate(RANKINGS_LIMIT);
+
+        BoroughRankings {
+            best_gems: gems.into_iter().map(&make_entry).collect(),
+            best_available: avail.into_iter().map(&make_entry).collect(),
+            worst_offenders: worst.into_iter().map(&make_entry).collect(),
+        }
+    };
+
+    let all_indices: Vec<usize> = (0..bldgs.len()).collect();
+    let mut boroughs = BTreeMap::new();
+    boroughs.insert("all".to_string(), build_for_indices(&all_indices));
+    for boro in Borough::ALL {
+        let pool: Vec<usize> = (0..bldgs.len())
+            .filter(|&i| bldgs[i].borough == boro.id())
+            .collect();
+        boroughs.insert(boro.code().to_string(), build_for_indices(&pool));
+    }
+
+    RankingsFile {
+        generated_at: generated_at.to_string(),
+        boroughs,
+    }
+}
+
+fn build_drops_rss_xml(
+    bldgs: &[ScoredBuilding],
+    lots_by_bbl: &HashMap<u64, LotRow>,
+    active_by_bldg: &HashMap<String, Vec<OpenListing>>,
+) -> String {
+    let mut candidates: Vec<(&ScoredBuilding, Option<&LotRow>, &OpenListing)> = Vec::new();
+    for b in bldgs {
+        if b.grade != "A" && b.grade != "B" {
+            continue;
+        }
+        let Some(listings) = active_by_bldg.get(&b.bldg_id) else {
+            continue;
+        };
+        let lot_opt = parse_bbl_u64(&b.bbl).and_then(|num| lots_by_bbl.get(&num));
+        for l in listings {
+            if l.is_active {
+                candidates.push((b, lot_opt, l));
+            }
+        }
+    }
+
+    candidates.sort_by(|(ba, _, la), (bb, _, lb)| {
+        lb.last_seen_at
+            .cmp(&la.last_seen_at)
+            .then_with(|| bb.score.total_cmp(&ba.score))
+            .then_with(|| {
+                la.monthly_rent
+                    .unwrap_or(u32::MAX)
+                    .cmp(&lb.monthly_rent.unwrap_or(u32::MAX))
+            })
+            .then_with(|| la.listing_id.cmp(&lb.listing_id))
+    });
+    candidates.truncate(RSS_DROPS_LIMIT);
+
+    let now_rfc2822 = Utc::now().to_rfc2822();
+    let mut xml = String::with_capacity(64 * 1024);
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str("<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n");
+    xml.push_str("  <channel>\n");
+    xml.push_str(
+        "    <title>RentStable.NYC — Daily Grade A &amp; B Rent-Stabilized Drops</title>\n",
+    );
+    xml.push_str("    <link>https://rentstable.nyc/</link>\n");
+    xml.push_str("    <atom:link href=\"https://rentstable.nyc/drops.xml\" rel=\"self\" type=\"application/rss+xml\"/>\n");
+    xml.push_str("    <description>Newest active open apartment listings in Grade A and B NYC rent-stabilized buildings, scored from official DHCR and HPD records.</description>\n");
+    xml.push_str("    <language>en-us</language>\n");
+    let _ = writeln!(xml, "    <lastBuildDate>{now_rfc2822}</lastBuildDate>");
+
+    for (b, lot_opt, l) in candidates {
+        let boro_name = Borough::from_id(b.borough)
+            .map(Borough::name)
+            .unwrap_or("NYC");
+        let nbhd = lot_opt
+            .and_then(|lot| lot.neighborhood.as_deref())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(boro_name);
+
+        let rent_suffix = match l.monthly_rent.filter(|&r| r > 0) {
+            Some(r) => format!(" · ${}/mo", fmt_commas(r)),
+            None => String::new(),
+        };
+        let title = format!(
+            "{} ({}) — Grade {} ({:.1}/100){}",
+            b.primary_address, nbhd, b.grade, b.score, rent_suffix
+        );
+
+        let bd = ScoreBreakdown::from_penalties(
+            b.penalty_heat,
+            b.penalty_pests,
+            b.penalty_hazards,
+            b.penalty_persistence,
+        );
+        let mut desc_parts: Vec<String> = Vec::with_capacity(5);
+        desc_parts.push(format!(
+            "Health: Heat {:.1}/10 · Pests {:.1}/10 · Safety {:.1}/10 · Fix {:.1}/10",
+            bd.heat_score, bd.pest_score, bd.hazard_score, bd.responsiveness_score
+        ));
+        let mut unit_bits: Vec<String> = Vec::new();
+        if let Some(u) = l.unit.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            unit_bits.push(format!("Unit {u}"));
+        }
+        if let Some(beds) = l.bedrooms.filter(|v| v.is_finite() && *v >= 0.0) {
+            if beds <= 0.5 {
+                unit_bits.push("Studio".to_string());
+            } else if (beds - beds.round()).abs() < 0.05 {
+                unit_bits.push(format!("{}BR", beds.round() as u32));
+            } else {
+                unit_bits.push(format!("{beds:.1}BR"));
+            }
+        }
+        if let Some(r) = l.monthly_rent.filter(|&v| v > 0) {
+            unit_bits.push(format!("${}/mo", fmt_commas(r)));
+        }
+        if !unit_bits.is_empty() {
+            desc_parts.push(unit_bits.join(" · "));
+        }
+        if let Some(lot) = lot_opt
+            && lot.subway_mask != 0
+            && let (Some(st), Some(dist)) = (lot.subway_station.as_deref(), lot.subway_dist_mi)
+        {
+            let lines = subway::mask_to_lines(lot.subway_mask).join("/");
+            let walk_min = (dist * 20.0).round().max(1.0) as u16;
+            desc_parts.push(format!(
+                "Closest subway: {st} ({lines}, {dist:.2} mi · {walk_min}m walk)"
+            ));
+        }
+        desc_parts.push(format!("Source: {} · Direct listing: {}", l.source, l.url));
+        let description = desc_parts.join(" | ");
+
+        let pub_date = DateTime::parse_from_rfc3339(&l.last_seen_at)
+            .map(|dt| dt.to_rfc2822())
+            .unwrap_or_else(|_| now_rfc2822.clone());
+        let guid = format!("{}:{}", l.source, l.listing_id);
+
+        xml.push_str("    <item>\n");
+        let _ = writeln!(xml, "      <title>{}</title>", xml_escape(&title));
+        let _ = writeln!(xml, "      <link>https://rentstable.nyc/b/{}</link>", b.bbl);
+        let _ = writeln!(
+            xml,
+            "      <guid isPermaLink=\"false\">{}</guid>",
+            xml_escape(&guid)
+        );
+        let _ = writeln!(xml, "      <pubDate>{pub_date}</pubDate>");
+        let _ = writeln!(
+            xml,
+            "      <description>{}</description>",
+            xml_escape(&description)
+        );
+        xml.push_str("    </item>\n");
+    }
+
+    xml.push_str("  </channel>\n");
+    xml.push_str("</rss>\n");
+    xml
+}
+
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if c.is_control() && c != '\n' && c != '\r' && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn fmt_commas(n: u32) -> String {
+    let s = n.to_string();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + 3);
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(char::from(b));
+    }
+    out
 }
 
 fn to_leaderboard_entry(b: &ScoredBuilding, boro: Borough) -> LeaderboardEntry {
@@ -1689,6 +2026,26 @@ mod tests {
         assert_eq!(bd.apartments.len(), 1);
         assert_eq!(bd.recent_violations[0].date.as_deref(), Some("2026-11-12"));
         assert_eq!(bd.recent_complaints[0].date, "2026-11-28");
+
+        // Verify v1.1 rankings.json & drops.xml exports
+        let rankings_val: serde_json::Value =
+            serde_json::from_slice(&fs::read(tmp.join("rankings.json")).unwrap()).unwrap();
+        assert_eq!(
+            rankings_val["boroughs"]["all"]["best_gems"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            rankings_val["boroughs"]["mn"]["best_available"][0]["bbl"],
+            "1015380021"
+        );
+        let drops_str = fs::read_to_string(tmp.join("drops.xml")).unwrap();
+        assert!(drops_str.contains("<rss version=\"2.0\""));
+        assert!(drops_str.contains("<link>https://rentstable.nyc/b/1015380021</link>"));
+        assert!(drops_str.contains("$2,450/mo"));
+        assert!(drops_str.contains("housing_connect:hc-3600"));
 
         // Verify fallback priority 2 (last_seen) and priority 3 (zip_est)
         let (lmin, lmax, lsrc, lest) = compute_rent_estimate(

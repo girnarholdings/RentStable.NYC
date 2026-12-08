@@ -1,9 +1,9 @@
 [Unit]
-Description=Daily timer for RentStable.NYC Open Listings & 1-Call RentCast Delta Sync
+Description=Daily 03:15 AM timer for RentStable.NYC Open Listings & 1-Call RentCast Delta Sync
 
 [Timer]
-OnCalendar=*-*-* 06:15:00
-RandomizedDelaySec=10min
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=5min
 Persistent=true
 Unit=nyc-rs-listings.service
 

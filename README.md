@@ -143,11 +143,11 @@ cargo build --release
 ./target/release/nyc-rs-index serve --port 18421
 ```
 
-### Automated `systemd` Refresh Timers
+### Automated `systemd` Refresh & Cloudflare Pages Publish Timers
 
-Unit templates in [`deploy/`](deploy/):
-- **`nyc-rs-refresh.{service,timer}`**: Weekly Sunday `05:30` full DHCR + HPD + PLUTO + listings + score + shard refresh.
-- **`nyc-rs-listings.{service,timer}`**: Daily `06:15` lightweight `sync-listings` (`RENTCAST_DAYS_OLD=1 RENTCAST_MAX_CALLS=1` = **30 calls/mo** inside the $0 RentCast Developer tier) + `score` + `export` update (<15s runtime).
+User-level unit templates in [`deploy/`](deploy/) keep `https://rentstable.nyc/` updated automatically with zero manual intervention:
+- **`nyc-rs-listings.{service,timer}`**: Daily `03:15 AM` lightweight `sync-listings` (`RENTCAST_DAYS_OLD=1 RENTCAST_MAX_CALLS=1` = **30 calls/mo** inside the $0 RentCast Developer tier) → `score` → `export` (`drops.xml`, `rankings.json`, shards) → `deploy/publish-pages.sh` (`flock`-guarded Cloudflare Pages deploy + zone cache purge).
+- **`nyc-rs-refresh.{service,timer}`**: Weekly Sunday `04:00 AM` full `sync-dhcr` → `sync-hpd` → `sync-subway` → `score` → `export` → `deploy/publish-pages.sh`.
 
 ---
 
@@ -163,6 +163,7 @@ Unit templates in [`deploy/`](deploy/):
 - [x] **v0.8 — 1-Call/Day RentCast Delta Sync (`736` Live Listings / `329` Buildings), Related Rentals & Design Craft Polish**: Single-call NYC-radius `RentCastSource` (`1 call/day = 30 calls/mo` on $0 Developer tier + 14-day rolling SQLite TTL, hard-clamped `<= 25`), Related Rentals Tier 1 connector, dynamic `?v=generated_at` shard cache-busting, and single-line desktop/iPhone visual polish.
 - [x] **v0.9 — Map-First Full-Screen Layout & Collapsible Filters**: Full-screen Map View by default (`>93%` desktop / `>80%` mobile viewport), slim single-row top bar, collapsible Filters tray, and unambiguous `Available Now` vs `All Buildings` UX.
 - [x] **v1.0 — Closest NYC Subway Lines & Authentic MTA Transit Filter**: Pure-Rust Haversine join across `496` official NY State Open Data MTA stations (`39hk-dx4f.json`, `100%` of geo-coded lots), 24-bit `subway_mask` (`row[21]`), authentic MTA trunk-colored circular line bullets in Filters, Map preview tooltip, and Building Inspector Drawer (station + walking time), plus Workers AI `subway_lines` query support.
+- [x] **v1.1 — Shareable `/b/<bbl>` OG Report Cards, Separated Ask AI Sheet, NYS HCR Rent History, Starter Presets, `/rankings` & Overnight Edge Automation**: Dynamic `HTMLRewriter` Open Graph `/b/<bbl>` cards + `/api/og/<bbl>` SVG previews, instant Address/Neighborhood/Landmark autocomplete separated from the dedicated `Ask AI` dialog, official NYS HCR Rent History deep-link, 4 one-click starter presets, daily Grade A/B RSS feed (`/drops.xml`), Borough Rankings page (`/rankings`), and armed user-level `systemd` overnight deploy timers (`deploy/publish-pages.sh`).
 - [ ] **Future Branch — Companion Chrome Extension**: Overlay RentStable.NYC `A`–`F` livability badges, `0–10` health meters, and HPD violation summaries inline while browsing external NYC rental portals (tabled for a dedicated feature branch).
 
 ---

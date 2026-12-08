@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>NYC Rent-Stabilized Rankings — Best Gems &amp; Worst Offenders · RentStable.NYC</title>
+  <meta name="description" content="Borough-by-borough rankings of NYC's best maintained rent-stabilized buildings, best available apartments right now, and worst HPD violation offenders.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://rentstable.nyc/rankings">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
+  <meta property="og:site_name" content="RentStable.NYC">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://rentstable.nyc/rankings">
+  <meta property="og:title" content="NYC Rent-Stabilized Rankings — Best Gems &amp; Worst Offenders · RentStable.NYC">
+  <meta property="og:description" content="Best maintained rent-stabilized buildings (20+ units), best available listings right now, and worst HPD violation offenders across all 5 NYC boroughs.">
+  <meta property="og:image" content="https://rentstable.nyc/og-card.svg">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="manifest" href="./site.webmanifest">
+  <link rel="alternate" type="application/rss+xml" title="RentStable.NYC Grade A/B Open Listings RSS" href="./drops.xml">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('nyc-rs-theme');
+        if (saved === 'dark' || saved === 'light') {
+          document.documentElement.setAttribute('data-theme', saved);
+        } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css?v=1.1.0">
+</head>
+<body>
+  <a class="skip-link" href="#rankings-main">Skip to borough rankings</a>
+
+  <div class="app-shell" data-view="list">
+    <header class="site-topbar">
+      <div class="topbar-row rankings-topbar-row">
+        <a href="./" class="brand-block brand-link" aria-label="RentStable.NYC home map">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 21V8l8-4 8 4v13"/>
+              <path d="M9 21v-5h6v5"/>
+              <path d="M9 11h1M14 11h1M9 14h1M14 14h1"/>
+            </svg>
+          </div>
+          <span class="site-title">RentStable.NYC</span>
+        </a>
+
+        <div class="topbar-right">
+          <a href="./" class="topbar-link">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+            <span>Map</span>
+          </a>
+          <a href="./drops.xml" class="topbar-link" target="_blank" rel="noopener noreferrer" title="Daily Grade A/B Open Listings RSS Feed">
+            <span>RSS ↗</span>
+          </a>
+          <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle dark mode" aria-pressed="false">
+            <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+            </svg>
+            <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="rankings-main" class="container rankings-main">
+      <section class="rankings-hero">
+        <div class="rankings-hero-text">
+          <h1 class="rankings-title">Borough Rankings: Best Gems &amp; Worst Offenders</h1>
+          <p class="rankings-subtitle">
+            Official 2025 NYS DHCR &amp; NYC HPD livability leaderboards across all 51,578 rent-stabilized buildings. Select any building to open its full health report card.
+          </p>
+        </div>
+        <div class="rankings-meta-row">
+          <span id="rankings-freshness" class="freshness-caption tabular">Loading rankings…</span>
+          <nav class="rankings-boro-nav" aria-label="Select borough">
+            <div class="borough-pills" id="rankings-boro-pills" role="group" aria-label="Borough rankings selector">
+              <button type="button" class="boro-tab rankings-boro-btn" data-boro="all" aria-pressed="true">All NYC</button>
+              <button type="button" class="boro-tab rankings-boro-btn" data-boro="mn" aria-pressed="false">Manhattan</button>
+              <button type="button" class="boro-tab rankings-boro-btn" data-boro="bk" aria-pressed="false">Brooklyn</button>
+              <button type="button" class="boro-tab rankings-boro-btn" data-boro="bx" aria-pressed="false">Bronx</button>
+              <button type="button" class="boro-tab rankings-boro-btn" data-boro="qn" aria-pressed="false">Queens</button>
+              <button type="button" class="boro-tab rankings-boro-btn" data-boro="si" aria-pressed="false">Staten Island</button>
+            </div>
+          </nav>
+        </div>
+      </section>
+
+      <div id="rankings-board-tabs" class="rankings-board-tabs" role="tablist" aria-label="Ranking categories">
+        <button type="button" class="rankings-cat-tab" role="tab" data-board="best_gems" aria-selected="true">
+          <span>Best Maintained Gems</span>
+          <span class="cat-sub">20+ units</span>
+        </button>
+        <button type="button" class="rankings-cat-tab" role="tab" data-board="best_available" aria-selected="false">
+          <span class="open-dot" aria-hidden="true"></span>
+          <span>Best Available Right Now</span>
+          <span class="cat-sub" id="count-best-avail">–</span>
+        </button>
+        <button type="button" class="rankings-cat-tab" role="tab" data-board="worst_offenders" aria-selected="false">
+          <span>Worst Offenders</span>
+          <span class="cat-sub">Open Class C</span>
+        </button>
+      </div>
+
+      <section class="rankings-boards" id="rankings-boards" aria-live="polite">
+        <div id="rankings-loading" class="table-state" role="status">
+          <p>Loading borough leaderboards…</p>
+        </div>
+        <div id="rankings-error" class="table-state state-error" role="alert" hidden>
+          <h2>Could not load rankings</h2>
+          <p id="rankings-error-msg">The rankings data file failed to load.</p>
+          <button type="button" id="rankings-retry-btn" class="primary-btn">Retry</button>
+        </div>
+        <div id="rankings-list-wrap" class="rankings-list-wrap" hidden>
+          <div class="rankings-section-head">
+            <h2 id="rankings-active-heading" class="rankings-section-title">Best Maintained Gems (20+ Units)</h2>
+            <p id="rankings-active-desc" class="rankings-section-desc">Top-scoring rent-stabilized buildings with 20 or more units and spotless HPD records.</p>
+          </div>
+          <div class="table-frame rankings-table-frame">
+            <div class="rankings-header-row" aria-hidden="true">
+              <div>Rank</div>
+              <div>Grade</div>
+              <div>Building</div>
+              <div>Neighborhood &amp; Transit</div>
+              <div class="col-units">Units</div>
+              <div>Est. Rent</div>
+              <div>HPD Signals</div>
+            </div>
+            <div id="rankings-rows" class="rankings-rows" role="list"></div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="site-footer">
+        <div class="footer-colophon">
+          <span><strong>RentStable.NYC</strong> · Rankings updated automatically from NYS DHCR, NYC Open Data HPD &amp; MTA feeds</span>
+          <span><a href="./drops.xml" target="_blank" rel="noopener noreferrer">Daily Grade A/B RSS Drops ↗</a> · <a href="./">Back to Interactive Map</a></span>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script src="./rankings.js?v=1.1.0" defer></script>
+</body>
+</html>

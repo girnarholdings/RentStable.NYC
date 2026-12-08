@@ -1,25 +1,23 @@
 [Unit]
-Description=NYC Rent-Stabilized Livability Index Weekly Refresh (DHCR + HPD + Score + Shards)
+Description=RentStable.NYC Weekly Sunday Full DHCR + HPD + Subway Refresh & Cloudflare Pages Publish
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=kt
-Group=kt
 WorkingDirectory=/home/kt/projects/nyc-rs-index
-ExecStart=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index refresh
-# Optional Cloudflare Pages deploy once project is provisioned:
-# ExecStartPost=/usr/bin/env wrangler pages deploy web --project-name nyc-rs-index
+Environment=PATH=/home/kt/bin:/home/kt/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index sync-dhcr
+ExecStartPost=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index sync-hpd --since-year 2020
+ExecStartPost=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index sync-subway
+ExecStartPost=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index score
+ExecStartPost=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index export
+ExecStartPost=/home/kt/projects/nyc-rs-index/deploy/publish-pages.sh
 SuccessExitStatus=75
 Nice=10
 MemoryHigh=2G
 MemoryMax=4G
 TimeoutStartSec=45min
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ReadWritePaths=/home/kt/projects/nyc-rs-index/data /home/kt/projects/nyc-rs-index/web
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

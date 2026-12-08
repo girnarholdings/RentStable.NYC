@@ -25,6 +25,22 @@
   Cache-Control: public, max-age=0, must-revalidate
   Content-Type: application/javascript; charset=utf-8
 
+/rankings
+  Cache-Control: public, max-age=0, must-revalidate
+  Content-Type: text/html; charset=utf-8
+
+/rankings.html
+  Cache-Control: public, max-age=0, must-revalidate
+  Content-Type: text/html; charset=utf-8
+
+/rankings.js
+  Cache-Control: public, max-age=0, must-revalidate
+  Content-Type: application/javascript; charset=utf-8
+
+/drops.xml
+  Cache-Control: public, max-age=300, must-revalidate
+  Content-Type: application/rss+xml; charset=utf-8
+
 /vendor/*
   Cache-Control: public, max-age=31536000, immutable
 
@@ -69,6 +85,10 @@
   Content-Type: application/json; charset=utf-8
 
 /data/si.json
+  Cache-Control: public, max-age=300, must-revalidate
+  Content-Type: application/json; charset=utf-8
+
+/data/rankings.json
   Cache-Control: public, max-age=300, must-revalidate
   Content-Type: application/json; charset=utf-8
 

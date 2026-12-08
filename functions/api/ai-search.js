@@ -203,7 +203,7 @@ Rules:
 - "no rats", "no mice", "no roaches", "pest free", "no bedbugs" => flags.no_pests:true.
 - "good heat", "no heat issues", "warm", "hot water" => flags.no_heat:true.
 - "available", "open listings", "for rent", "vacant", "apartments open now" => flags.open_listings:true.
-- "under $3500", "max 3.5k", "<=3500" => rent_max:3500. "over 2000", "2k-4k" => rent_min:2000, rent_max:4000.
+- "under $3500", "max 3.5k", "<=3500" => rent_min:null, rent_max:3500 (NEVER set rent_min on an upper-bound query!). "over 2000" => rent_min:2000, rent_max:null. "2k-4k" => rent_min:2000, rent_max:4000.
 - If user mentions NYC subway lines (e.g. "near the L train" => ["L"], "off the N/W" => ["N","W"], "1/2/3" => ["1","2","3"], "A C E" => ["A","C","E"], "7 train" => ["7"], "G line" => ["G"], "Staten Island Railway" => ["SIR"]), set subway_lines to those canonical line codes; otherwise null. Never confuse "Grade A" or "A/C" (air conditioning) or "W/D" (washer/dryer) with subway lines.
 - If user names a famous landmark (Penn Station, Port Authority, Union Square, W 4th / NYU / Wash Sq, Wall St, Little Italy, Grand Central, Times Sq, Central Park, Columbia, Williamsburg Bedford, Barclays / Downtown BK / DUMBO, Prospect Park, Astoria, LIC / Court Sq, Flushing, Yankee Stadium, St George Ferry), set landmark and radius_mi (default 0.5; "steps/quarter mile" => 0.25; "within a mile" => 1.0). Prefer landmark over neighborhood when "near <landmark>" is asked.
 - CRITICAL: text_query MUST be null UNLESS the user typed a specific street address (e.g. "235 E 92", "Broadway"), 5-digit NYC ZIP code ("10003"), or 10-digit BBL. Never put adjectives, subway lines, or neighborhood/landmark names in text_query.`;
@@ -372,6 +372,7 @@ function extractDeterministicSignals(q) {
     grades: null,
     rent_min: null,
     rent_max: null,
+    upper_bound_only: false,
     flags: {},
     sort: null,
     view: null,
@@ -445,6 +446,9 @@ function extractDeterministicSignals(q) {
     if (minMatch) {
       const v = parseFloat(minMatch[1].replace(/,/g, '')) * (minMatch[2] ? 1000 : 1);
       out.rent_min = normalizeRent(v);
+    }
+    if (maxMatch && !minMatch && !/\b(?:between|from|over|above|min|minimum|at\s*least)\b/.test(lower)) {
+      out.upper_bound_only = true;
     }
   }
 
@@ -530,7 +534,7 @@ function buildSummary(filters) {
   return parts.length > 0 ? parts.join(' · ') : 'All Rent-Stabilized Buildings';
 }
 
-function sanitizeAndMerge(llmObj, det, currentBoro) {
+function sanitizeAndMerge(llmObj, det, currentBoro, rawQuery = '') {
   const src = llmObj && typeof llmObj === 'object' ? llmObj : {};
 
   let landmark = normalizeLandmark(src.landmark) || det.landmark || null;
@@ -575,7 +579,15 @@ function sanitizeAndMerge(llmObj, det, currentBoro) {
 
   let rent_min = normalizeRent(src.rent_min) ?? det.rent_min ?? null;
   let rent_max = normalizeRent(src.rent_max) ?? det.rent_max ?? null;
-  if (rent_min !== null && rent_max !== null && rent_min > rent_max) {
+  const hasUpperBoundCue = /\b(?:under|below|max|maximum|at\s*most|less\s*than|up\s*to)\b|<=\s*\$?\s*\d/i.test(rawQuery);
+  const hasLowerOrRangeCue = /\b(?:between|from|over|above|min|minimum|at\s*least)\b|>=\s*\$?\s*\d|\$?\s*\d+(?:\.\d+)?\s*k?\s*(?:to|-|–)\s*\$?\s*\d/i.test(rawQuery);
+  if (
+    rent_max !== null &&
+    (det.upper_bound_only || (hasUpperBoundCue && !hasLowerOrRangeCue))
+  ) {
+    // Guard against Llama 3.2 echoing rent_min === rent_max (or hallucinating rent_min) on "under $X" queries
+    rent_min = null;
+  } else if (rent_min !== null && rent_max !== null && rent_min > rent_max) {
     const tmp = rent_min;
     rent_min = rent_max;
     rent_max = tmp;
@@ -679,7 +691,7 @@ export async function onRequestPost(context) {
     }
   }
 
-  const { filters, summary } = sanitizeAndMerge(llmParsed, det, currentBoro);
+  const { filters, summary } = sanitizeAndMerge(llmParsed, det, currentBoro, q);
   return jsonResponse({
     ok: true,
     model: MODEL_ID,

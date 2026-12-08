@@ -456,6 +456,10 @@
     savedBeforeTopRated: null,
 
     selectedId: null,
+    initialBbl: null,
+    presetsDismissed: false,
+    acItems: [],
+    acIndex: -1,
     renderVersion: 0,
     lastRangeKey: '',
     rafId: null,
@@ -490,11 +494,21 @@
     searchInput: document.getElementById('search-input'),
     searchHint: document.getElementById('search-hint'),
     searchClear: document.getElementById('search-clear'),
+    searchAutocomplete: document.getElementById('search-autocomplete'),
+    openAiBtn: document.getElementById('open-ai-btn'),
+    aiDialog: document.getElementById('ai-dialog'),
+    aiDialogClose: document.getElementById('ai-dialog-close'),
+    aiSearchForm: document.getElementById('ai-search-form'),
+    aiPromptInput: document.getElementById('ai-prompt-input'),
+    aiExamplesList: document.getElementById('ai-examples-list'),
     askAiBtn: document.getElementById('ask-ai-btn'),
     askAiLabel: document.getElementById('ask-ai-label'),
     aiStatusBar: document.getElementById('ai-status-bar'),
     aiStatusText: document.getElementById('ai-status-text'),
     aiStatusReset: document.getElementById('ai-status-reset'),
+    mapPresetsBar: document.getElementById('map-presets-bar'),
+    mapPresetsDismiss: document.getElementById('map-presets-dismiss'),
+    mapLegendFreshness: document.getElementById('map-legend-freshness'),
     neighborhoodSelect: document.getElementById('neighborhood-select'),
     landmarkSelect: document.getElementById('landmark-select'),
     radiusField: document.getElementById('radius-field'),
@@ -559,6 +573,8 @@
     drawerRentValue: document.getElementById('drawer-rent-value'),
     drawerRentSource: document.getElementById('drawer-rent-source'),
     drawerRentLabel: document.getElementById('drawer-rent-label'),
+    drawerShareBtn: document.getElementById('drawer-share-btn'),
+    drawerShareLabel: document.getElementById('drawer-share-label'),
     drawerCopyBbl: document.getElementById('drawer-copy-bbl'),
     drawerCopyBblLabel: document.getElementById('drawer-copy-bbl-label'),
     drawerHpdLink: document.getElementById('drawer-hpd-link'),
@@ -808,8 +824,19 @@
     }
     const dhcrYear = state.meta.dhcr_year || 2025;
     const genDate = state.meta.generated_at ? formatIsoDate(state.meta.generated_at) : '';
+    const availBldgs = typeof totals.buildings_with_listings === 'number'
+      ? totals.buildings_with_listings
+      : (typeof totals.open_listings_buildings === 'number' ? totals.open_listings_buildings : 0);
     if (dom.headerFreshness) {
-      dom.headerFreshness.textContent = genDate ? `DHCR ${dhcrYear} · Updated ${genDate}` : `DHCR ${dhcrYear}`;
+      const availNote = availBldgs > 0 ? ` · ${fmtInt.format(availBldgs)} available` : '';
+      dom.headerFreshness.textContent = genDate
+        ? `Updated ${genDate}${availNote}`
+        : `DHCR ${dhcrYear}${availNote}`;
+    }
+    if (dom.mapLegendFreshness && genDate) {
+      dom.mapLegendFreshness.textContent = availBldgs > 0
+        ? `Updated ${genDate} · ${fmtInt.format(availBldgs)} avail`
+        : `Updated ${genDate}`;
     }
   }
 
@@ -1157,6 +1184,13 @@
       state.sourceSortedBy = null;
       populateNeighborhoodSelect();
       applyFiltersAndRender(true, true);
+
+      if (state.initialBbl) {
+        const targetBbl = state.initialBbl;
+        state.initialBbl = null;
+        const match = combined.find((r) => r.bbl === targetBbl);
+        openInspector(match ? match.id : '', targetBbl);
+      }
     } catch (err) {
       if (token !== state.loadToken) return;
       dom.errorMessage.textContent = err && err.message ? err.message : 'Unable to load borough shard.';
@@ -1360,6 +1394,9 @@
     }
     if (dom.filtersToggleBtn) {
       dom.filtersToggleBtn.classList.toggle('has-active', trayCount > 0);
+    }
+    if (dom.mapPresetsBar) {
+      dom.mapPresetsBar.hidden = state.presetsDismissed || hasActiveFilters() || Boolean(state.selectedId);
     }
     dom.clearFiltersBtn.hidden = !hasActiveFilters() && !state.groupByNbhd;
   }
@@ -1598,6 +1635,7 @@
 
     dom.drawerHpdLink.href = safeExternalUrl(hpdUrl || 'https://hpdonline.nyc.gov/hpdonline/');
     dom.drawerCopyBblLabel.textContent = 'Copy BBL';
+    if (dom.drawerShareLabel) dom.drawerShareLabel.textContent = 'Share Link';
 
     // Always populate external listing search deep-links on every building
     const extLinks = buildExternalSearchLinks(addr, boroCode || state.activeBoro, zip, lat, lon);
@@ -2125,15 +2163,20 @@
       f.sort = 'dist';
     }
 
-    // Rent ceiling / floor
-    const maxMatch = lower.match(/(?:under|below|max|less than|<=?)\s*\$?\s*(\d(?:\.\d)?k|\d{3,5})/);
+    // Rent ceiling / floor (supports "$3,500", "3500", "3.5k")
+    const parseRentToken = (tok) => {
+      if (!tok) return 0;
+      const cleaned = tok.replace(/,/g, '');
+      return cleaned.endsWith('k') ? Math.round(parseFloat(cleaned) * 1000) : parseInt(cleaned, 10);
+    };
+    const maxMatch = lower.match(/(?:under|below|max|at most|less than|<=?)\s*\$?\s*(\d(?:\.\d)?k|\d{1,2},\d{3}|\d{3,5})/);
     if (maxMatch) {
-      const v = maxMatch[1].endsWith('k') ? Math.round(parseFloat(maxMatch[1]) * 1000) : parseInt(maxMatch[1], 10);
+      const v = parseRentToken(maxMatch[1]);
       if (v >= 500 && v <= 25000) f.rent_max = v;
     }
-    const minMatch = lower.match(/(?:over|above|min|at least|>=?)\s*\$?\s*(\d(?:\.\d)?k|\d{3,5})/);
+    const minMatch = lower.match(/(?:over|above|min|at least|>=?)\s*\$?\s*(\d(?:\.\d)?k|\d{1,2},\d{3}|\d{3,5})/);
     if (minMatch) {
-      const v = minMatch[1].endsWith('k') ? Math.round(parseFloat(minMatch[1]) * 1000) : parseInt(minMatch[1], 10);
+      const v = parseRentToken(minMatch[1]);
       if (v >= 500 && v <= 25000) f.rent_min = v;
     }
 
@@ -2320,15 +2363,167 @@
     if (state.filtersOpen) setFiltersOpen(false);
   }
 
-  async function runAiSearch() {
-    const q = dom.searchInput.value.trim();
+  function hideAutocomplete() {
+    state.acItems = [];
+    state.acIndex = -1;
+    if (dom.searchAutocomplete) {
+      dom.searchAutocomplete.hidden = true;
+      dom.searchAutocomplete.innerHTML = '';
+    }
+    if (dom.searchInput) dom.searchInput.setAttribute('aria-expanded', 'false');
+  }
+
+  function renderAutocomplete() {
+    if (!dom.searchAutocomplete) return;
+    if (state.acItems.length === 0) {
+      hideAutocomplete();
+      return;
+    }
+    dom.searchAutocomplete.innerHTML = state.acItems.map((it, idx) => {
+      const sel = idx === state.acIndex ? 'true' : 'false';
+      const gradeBadge = it.grade ? `<span class="grade-square ${gradeClass(it.grade)}">${escapeHtml(it.grade)}</span>` : '';
+      return (
+        `<button type="button" class="ac-item" role="option" data-ac-idx="${idx}" aria-selected="${sel}">` +
+          `<span class="ac-main">${gradeBadge}<span>${escapeHtml(it.label)}</span></span>` +
+          `<span class="ac-tag">${escapeHtml(it.tag)}</span>` +
+        `</button>`
+      );
+    }).join('');
+    dom.searchAutocomplete.hidden = false;
+    if (dom.searchInput) dom.searchInput.setAttribute('aria-expanded', 'true');
+  }
+
+  function updateSearchAutocomplete() {
+    if (!dom.searchAutocomplete) return;
+    const raw = (state.query || '').trim();
+    if (raw.length < 2) {
+      hideAutocomplete();
+      return;
+    }
+    const lower = raw.toLowerCase();
+    const items = [];
+
+    // 1. Up to 2 matching neighborhoods in active borough
+    if (dom.neighborhoodSelect) {
+      let nCount = 0;
+      for (const opt of dom.neighborhoodSelect.options) {
+        if (!opt.value) continue;
+        if (opt.value.toLowerCase().includes(lower)) {
+          items.push({ type: 'neighborhood', value: opt.value, label: opt.value, tag: 'Neighborhood' });
+          if (++nCount >= 2) break;
+        }
+      }
+    }
+
+    // 2. Up to 2 matching NYC landmarks
+    let lCount = 0;
+    for (const lm of LANDMARKS) {
+      if (lm.name.toLowerCase().includes(lower)) {
+        items.push({ type: 'landmark', value: lm.id, label: lm.name, tag: 'Landmark · 0.5 mi' });
+        if (++lCount >= 2) break;
+      }
+    }
+
+    // 3. Remaining up to 6 total matching buildings
+    const tokens = lower.split(/\s+/);
+    const pool = state.sourcePool;
+    for (let i = 0; i < pool.length && items.length < 6; i++) {
+      const r = pool[i];
+      let ok = true;
+      for (let t = 0; t < tokens.length; t++) {
+        if (r.searchStr.indexOf(tokens[t]) === -1) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        items.push({
+          type: 'building',
+          id: r.id,
+          bbl: r.bbl,
+          grade: r.grade,
+          label: r.addr,
+          tag: r.nbhd || r.boroName,
+        });
+      }
+    }
+
+    state.acItems = items;
+    state.acIndex = -1;
+    renderAutocomplete();
+  }
+
+  function activateAutocompleteItem(item) {
+    if (!item) return;
+    hideAutocomplete();
+    if (item.type === 'neighborhood') {
+      state.query = '';
+      dom.searchInput.value = '';
+      state.neighborhood = item.value;
+      state.groupByNbhd = false;
+      applyFiltersAndRender(true, true);
+    } else if (item.type === 'landmark') {
+      state.query = '';
+      dom.searchInput.value = '';
+      onLandmarkChange(item.value);
+    } else if (item.type === 'building') {
+      openInspector(item.id, item.bbl);
+    }
+  }
+
+  function openAiDialog(prefill) {
+    if (!dom.aiDialog) return;
+    hideAutocomplete();
+    if (state.filtersOpen) setFiltersOpen(false);
+    if (typeof prefill === 'string' && prefill.trim() && dom.aiPromptInput) {
+      dom.aiPromptInput.value = prefill.trim();
+    }
+    if (!dom.aiDialog.open) dom.aiDialog.showModal();
+    if (dom.aiPromptInput) {
+      window.setTimeout(() => {
+        dom.aiPromptInput.focus();
+        dom.aiPromptInput.select();
+      }, 30);
+    }
+  }
+
+  function closeAiDialog() {
+    if (dom.aiDialog && dom.aiDialog.open) dom.aiDialog.close();
+  }
+
+  async function applyPreset(presetId) {
+    const presets = {
+      grade_a_live: {
+        filters: { grades: ['A'], flags: { open_listings: true } },
+        summary: 'Grade A · Available Now',
+      },
+      under_2500: {
+        filters: { rent_max: 2500 },
+        summary: 'Est. Rent ≤ $2,500',
+      },
+      near_l: {
+        filters: { subway_lines: ['L'] },
+        summary: 'Near L Train',
+      },
+      astoria_gems: {
+        filters: { boro: 'qn', neighborhood: 'Astoria', grades: ['A', 'B'] },
+        summary: 'Astoria Gems · Grade A/B',
+      },
+    };
+    const p = presets[presetId];
+    if (!p) return;
+    await applyStructuredFilters(p.filters, p.summary, 'Preset');
+  }
+
+  async function runAiSearch(explicitQuery) {
+    const q = (typeof explicitQuery === 'string' ? explicitQuery : (dom.aiPromptInput ? dom.aiPromptInput.value : '')).trim();
     if (!q) {
-      dom.searchInput.focus();
+      if (dom.aiPromptInput) dom.aiPromptInput.focus();
       return;
     }
 
-    dom.askAiBtn.disabled = true;
-    dom.askAiLabel.textContent = 'Parsing…';
+    if (dom.askAiBtn) dom.askAiBtn.disabled = true;
+    if (dom.askAiLabel) dom.askAiLabel.textContent = 'Parsing…';
 
     try {
       const ctrl = new AbortController();
@@ -2352,8 +2547,9 @@
       const local = parseNaturalLanguageLocally(q);
       await applyStructuredFilters(local.filters, local.summary, 'Smart Filter');
     } finally {
-      dom.askAiBtn.disabled = false;
-      dom.askAiLabel.textContent = 'Ask AI';
+      if (dom.askAiBtn) dom.askAiBtn.disabled = false;
+      if (dom.askAiLabel) dom.askAiLabel.textContent = 'Search with AI';
+      closeAiDialog();
     }
   }
 
@@ -2466,24 +2662,105 @@
     dom.searchInput.addEventListener('input', (e) => {
       state.query = e.target.value;
       applyFiltersAndRender(true);
+      updateSearchAutocomplete();
+    });
+
+    dom.searchInput.addEventListener('focus', () => {
+      if ((state.query || '').trim().length >= 2) updateSearchAutocomplete();
     });
 
     dom.searchInput.addEventListener('keydown', (e) => {
+      if (state.acItems.length > 0 && dom.searchAutocomplete && !dom.searchAutocomplete.hidden) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          state.acIndex = (state.acIndex + 1) % state.acItems.length;
+          renderAutocomplete();
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          state.acIndex = (state.acIndex <= 0 ? state.acItems.length - 1 : state.acIndex - 1);
+          renderAutocomplete();
+          return;
+        }
+        if (e.key === 'Enter' && state.acIndex >= 0 && state.acItems[state.acIndex]) {
+          e.preventDefault();
+          activateAutocompleteItem(state.acItems[state.acIndex]);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          hideAutocomplete();
+          return;
+        }
+      }
       if (e.key === 'Enter') {
         const val = dom.searchInput.value.trim();
         if (isNaturalLanguageQuery(val)) {
           e.preventDefault();
-          runAiSearch();
+          openAiDialog(val);
         }
       }
     });
 
-    dom.askAiBtn.addEventListener('click', runAiSearch);
+    if (dom.searchAutocomplete) {
+      dom.searchAutocomplete.addEventListener('click', (e) => {
+        const btn = e.target.closest('.ac-item[data-ac-idx]');
+        if (!btn) return;
+        const idx = Number(btn.dataset.acIdx);
+        if (Number.isInteger(idx) && state.acItems[idx]) {
+          activateAutocompleteItem(state.acItems[idx]);
+        }
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.search-field')) hideAutocomplete();
+    });
+
+    if (dom.openAiBtn) {
+      dom.openAiBtn.addEventListener('click', () => openAiDialog(''));
+    }
+    if (dom.aiDialogClose) {
+      dom.aiDialogClose.addEventListener('click', closeAiDialog);
+    }
+    if (dom.aiDialog) {
+      dom.aiDialog.addEventListener('click', (e) => {
+        if (e.target === dom.aiDialog) closeAiDialog();
+      });
+    }
+    if (dom.aiSearchForm) {
+      dom.aiSearchForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        runAiSearch(dom.aiPromptInput ? dom.aiPromptInput.value : '');
+      });
+    }
+    if (dom.aiExamplesList) {
+      dom.aiExamplesList.addEventListener('click', (e) => {
+        const chip = e.target.closest('.ai-example-chip[data-ai-example]');
+        if (!chip) return;
+        const q = chip.dataset.aiExample || '';
+        if (dom.aiPromptInput) dom.aiPromptInput.value = q;
+        runAiSearch(q);
+      });
+    }
+
+    document.querySelectorAll('.preset-chip[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
+    });
+    if (dom.mapPresetsDismiss) {
+      dom.mapPresetsDismiss.addEventListener('click', () => {
+        state.presetsDismissed = true;
+        if (dom.mapPresetsBar) dom.mapPresetsBar.hidden = true;
+      });
+    }
+
     dom.aiStatusReset.addEventListener('click', resetAllFilters);
 
     dom.searchClear.addEventListener('click', () => {
       state.query = '';
       dom.searchInput.value = '';
+      hideAutocomplete();
       dom.searchInput.focus();
       applyFiltersAndRender(true);
     });
@@ -2604,12 +2881,31 @@
     dom.drawerDialog.addEventListener('close', () => {
       state.selectedId = null;
       paintVisibleRows();
-    if (state.mapInstance) state.mapInstance.setSelectedId(state.selectedId);
+      if (state.mapInstance) state.mapInstance.setSelectedId(state.selectedId);
+      if (dom.mapPresetsBar) {
+        dom.mapPresetsBar.hidden = state.presetsDismissed || hasActiveFilters();
+      }
     });
 
     dom.drawerRetryBtn.addEventListener('click', () => {
-      if (state.drawer.bldgId && state.drawer.bbl) openInspector(state.drawer.bldgId, state.drawer.bbl);
+      if (state.drawer.bbl) openInspector(state.drawer.bldgId || '', state.drawer.bbl);
     });
+
+    if (dom.drawerShareBtn) {
+      dom.drawerShareBtn.addEventListener('click', async () => {
+        if (!state.drawer.bbl) return;
+        const shareUrl = `https://rentstable.nyc/b/${state.drawer.bbl}`;
+        try {
+          await navigator.clipboard.writeText(shareUrl);
+          if (dom.drawerShareLabel) {
+            dom.drawerShareLabel.textContent = 'Copied!';
+            window.setTimeout(() => { dom.drawerShareLabel.textContent = 'Share Link'; }, 1600);
+          }
+        } catch (_) {
+          if (dom.drawerShareLabel) dom.drawerShareLabel.textContent = shareUrl;
+        }
+      });
+    }
 
     dom.drawerCopyBbl.addEventListener('click', async () => {
       if (!state.drawer.bbl) return;
@@ -2668,6 +2964,7 @@
   function resolveInitialState() {
     let boro = 'mn';
     state.viewMode = 'map';
+    state.initialBbl = null;
     try {
       const params = new URLSearchParams(window.location.search);
       const b = (params.get('boro') || '').toLowerCase();
@@ -2687,6 +2984,21 @@
         state.viewMode = 'list';
       } else if (v === 'map') {
         state.viewMode = 'map';
+      }
+
+      // Shareable /b/<bbl> report cards: meta tag -> ?bbl= -> /b/<10-digit> pathname
+      let rawBbl = '';
+      const metaBbl = document.querySelector('meta[name="rs-initial-bbl"]');
+      if (metaBbl && metaBbl.content) rawBbl = metaBbl.content.trim();
+      if (!rawBbl && params.get('bbl')) rawBbl = params.get('bbl').trim();
+      if (!rawBbl) {
+        const pathMatch = (window.location.pathname || '').match(/\/b\/([1-5]\d{9})(?:\/|$)/);
+        if (pathMatch) rawBbl = pathMatch[1];
+      }
+      if (/^[1-5]\d{9}$/.test(rawBbl)) {
+        state.initialBbl = rawBbl;
+        const boroByDigit = { '1': 'mn', '2': 'bx', '3': 'bk', '4': 'qn', '5': 'si' };
+        if (boroByDigit[rawBbl[0]]) boro = boroByDigit[rawBbl[0]];
       }
     } catch (_) {}
     return boro;

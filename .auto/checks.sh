@@ -311,6 +311,57 @@ print(
     f"rent={rent_covered/total_rows:.1%}, geo={geo_covered/total_rows:.1%}, "
     f"nbhd={nbhd_covered/total_rows:.1%}, subway={subway_covered/geo_covered:.1%}"
 )
+
+# 9. v1.1 rankings.json & drops.xml validation
+import xml.etree.ElementTree as ET
+
+rankings_path = os.path.join(data_dir, "rankings.json")
+assert os.path.isfile(rankings_path), f"Missing {rankings_path}"
+rankings = strict_loads(rankings_path)
+assert rankings.get("generated_at"), "rankings.json missing generated_at"
+expected_rank_keys = {"all", "mn", "bk", "bx", "qn", "si"}
+assert set(rankings.get("boroughs", {}).keys()) == expected_rank_keys, (
+    f"rankings.json boroughs mismatch: {rankings.get('boroughs', {}).keys()}"
+)
+req_item_fields = {
+    "bbl", "id", "addr", "boro", "nbhd", "zip", "units", "score", "grade",
+    "open_c", "heat", "pests", "bedbugs", "rent_min", "rent_max", "rent_source",
+    "open_count", "subway_mask"
+}
+for rk in expected_rank_keys:
+    entry = rankings["boroughs"][rk]
+    for sec in ("best_gems", "best_available", "worst_offenders"):
+        arr = entry.get(sec)
+        assert isinstance(arr, list) and len(arr) <= 25, f"Bad {rk}.{sec} in rankings.json"
+        for it in arr:
+            assert req_item_fields.issubset(it.keys()), f"Missing fields in {rk}.{sec}: {it.keys()}"
+            assert 0.0 <= it["score"] <= 100.0
+    assert len(entry["best_gems"]) > 0, f"{rk}.best_gems is empty"
+    assert len(entry["worst_offenders"]) > 0, f"{rk}.worst_offenders is empty"
+assert len(rankings["boroughs"]["all"]["best_available"]) > 0, "all.best_available is empty"
+
+drops_path = os.path.join(os.path.dirname(os.path.abspath(data_dir)), "drops.xml")
+assert os.path.isfile(drops_path), f"Missing {drops_path}"
+tree = ET.parse(drops_path)
+root = tree.getroot()
+assert root.tag == "rss" and root.attrib.get("version") == "2.0", f"Invalid RSS root: {root.tag} {root.attrib}"
+channel = root.find("channel")
+assert channel is not None, "drops.xml missing <channel>"
+rss_items = channel.findall("item")
+assert 0 < len(rss_items) <= 100, f"Expected 1..=100 items in drops.xml, got {len(rss_items)}"
+for item in rss_items:
+    title = item.findtext("title") or ""
+    link = item.findtext("link") or ""
+    guid = item.findtext("guid") or ""
+    pub = item.findtext("pubDate") or ""
+    desc = item.findtext("description") or ""
+    assert title.strip() and guid.strip() and pub.strip() and desc.strip(), "Empty field in drops.xml <item>"
+    assert link.startswith("https://rentstable.nyc/b/") and len(link.rsplit("/", 1)[-1]) == 10, f"Bad RSS link: {link}"
+
+print(
+    f"[checks] v1.1 OK: rankings.json (6 scopes, {len(rankings['boroughs']['all']['best_available'])} top available) "
+    f"& drops.xml ({len(rss_items)} RSS 2.0 items)"
+)
 PY
 
 echo "[checks] ALL CHECKS PASSED"

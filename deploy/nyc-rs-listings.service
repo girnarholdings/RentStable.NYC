@@ -1,29 +1,23 @@
 [Unit]
-Description=RentStable.NYC Daily Open Listings & 1-Call RentCast Delta Sync, Score Update & Shard Export
+Description=RentStable.NYC Overnight Open Listings & 1-Call RentCast Delta Sync + Cloudflare Pages Publish
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=kt
-Group=kt
 WorkingDirectory=/home/kt/projects/nyc-rs-index
+Environment=PATH=/home/kt/bin:/home/kt/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=RENTCAST_DAYS_OLD=1
 Environment=RENTCAST_MAX_CALLS=1
 ExecStart=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index sync-listings
 ExecStartPost=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index score
 ExecStartPost=/home/kt/projects/nyc-rs-index/target/release/nyc-rs-index export
-# Optional Cloudflare Pages deploy once automated credentials are wired:
-# ExecStartPost=/usr/bin/env wrangler pages deploy web --project-name nyc-rs-index
+ExecStartPost=/home/kt/projects/nyc-rs-index/deploy/publish-pages.sh
 SuccessExitStatus=75
 Nice=10
 MemoryHigh=2G
 MemoryMax=4G
-TimeoutStartSec=10min
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ReadWritePaths=/home/kt/projects/nyc-rs-index/data /home/kt/projects/nyc-rs-index/web
+TimeoutStartSec=15min
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

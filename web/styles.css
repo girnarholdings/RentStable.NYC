@@ -220,6 +220,9 @@ p {
 
 .app-shell[data-view="map"] {
   height: 100dvh;
+}
+
+.app-shell[data-view="map"] .workspace-main {
   overflow: hidden;
 }
 
@@ -2957,17 +2960,520 @@ p {
   color: var(--ink-muted);
 }
 
+/* ==========================================================================
+   v1.1: Search Autocomplete, Ask AI Dialog, Starter Presets, HCR & Rankings
+   ========================================================================== */
+
+.topbar-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  padding: 0 0.72rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out);
+}
+
+.brand-link {
+  text-decoration: none;
+  color: var(--ink);
+}
+
+/* Instant Address / Neighborhood / Landmark Autocomplete */
+.search-autocomplete {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  overflow: hidden;
+  padding: 0.3rem 0;
+}
+
+[data-theme="dark"] .search-autocomplete {
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+}
+
+.search-autocomplete[hidden] {
+  display: none;
+}
+
+.ac-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.45rem 0.75rem;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  text-align: left;
+  font-size: 0.84rem;
+}
+
+.ac-item[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.ac-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.ac-tag {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+/* One-Click Starter Presets (Inside Filters Tray + Floating Map Bottom-Left) */
+.starter-presets-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding-bottom: 0.8rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.presets-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  color: var(--ink-muted);
+  margin-right: 0.25rem;
+}
+
+.preset-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.35rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out),
+              transform var(--dur-fast) var(--ease-out);
+}
+
+.preset-chip:active {
+  transform: scale(0.97);
+}
+
+.map-presets-bar {
+  position: absolute;
+  left: 0.65rem;
+  bottom: 0.65rem;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0.35rem;
+  max-width: calc(100% - 14.5rem);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding: 0.25rem 0.35rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-translucent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+.map-presets-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.map-presets-bar[hidden] {
+  display: none;
+}
+
+.preset-chip-map {
+  min-height: 36px;
+  padding: 0.25rem 0.62rem;
+  background: var(--surface);
+  font-size: 0.78rem;
+}
+
+.presets-dismiss-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 1.1rem;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+/* Freshness & RSS Drops Links */
+.rss-inline-link,
+.map-legend-rss {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--accent-ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.map-legend-rss {
+  pointer-events: auto;
+}
+
+.map-legend-freshness {
+  font-family: var(--font-mono);
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+/* Drawer Actions Wrap + HCR Helper Note */
+.drawer-actions-bar {
+  flex-wrap: wrap;
+}
+
+.drawer-action-links {
+  flex-wrap: wrap;
+}
+
+.drawer-hcr-note {
+  width: 100%;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  line-height: 1.35;
+}
+
+/* Dedicated Ask AI Natural-Language Search Modal Dialog */
+.ai-dialog {
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  width: min(560px, calc(100vw - 1.5rem));
+  max-width: 100vw;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.24);
+}
+
+.ai-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.48);
+}
+
+.ai-dialog-shell {
+  display: flex;
+  flex-direction: column;
+}
+
+.ai-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1.15rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.ai-dialog-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--accent-ink);
+}
+
+.ai-dialog-title {
+  font-family: var(--font-display);
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ai-dialog-body {
+  padding: 1.05rem 1.15rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.ai-dialog-sub {
+  font-size: 0.875rem;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.ai-search-form {
+  display: flex;
+  align-items: stretch;
+  gap: 0.45rem;
+}
+
+.ai-prompt-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 1rem;
+}
+
+.ai-prompt-input:focus {
+  border-color: var(--accent);
+}
+
+.ai-examples-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.ai-examples-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.ai-example-chip {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.45rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 500;
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out);
+}
+
+/* Borough Rankings Editorial Broadsheet Page */
+.rankings-topbar-row {
+  justify-content: space-between;
+}
+
+.rankings-main {
+  padding-top: 1.25rem;
+  padding-bottom: 2.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.rankings-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.rankings-title {
+  font-family: var(--font-display);
+  font-size: 1.85rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+
+.rankings-subtitle {
+  margin-top: 0.35rem;
+  max-width: 72ch;
+  font-size: 0.9375rem;
+  color: var(--ink-secondary);
+}
+
+.rankings-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+}
+
+.rankings-boro-nav {
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-width: none;
+}
+
+.rankings-boro-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.rankings-boro-btn {
+  padding: 0 0.72rem;
+  font-family: var(--font-sans);
+}
+
+.rankings-board-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.rankings-cat-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  min-height: 48px;
+  padding: 0.55rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 0.875rem;
+  font-weight: 700;
+  transition: background-color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out),
+              color var(--dur-fast) var(--ease-out);
+}
+
+.rankings-cat-tab[aria-selected="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+}
+
+.rankings-cat-tab .cat-sub {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  opacity: 0.82;
+}
+
+.rankings-list-wrap[hidden] {
+  display: none;
+}
+
+.rankings-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin-bottom: 0.65rem;
+}
+
+.rankings-section-title {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.rankings-section-desc {
+  font-size: 0.875rem;
+  color: var(--ink-secondary);
+}
+
+.rankings-header-row,
+.rankings-row {
+  display: grid;
+  grid-template-columns: 54px 90px minmax(200px, 1.7fr) minmax(170px, 1.2fr) 68px 154px minmax(145px, 1fr);
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.85rem;
+}
+
+.rankings-header-row {
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  color: var(--ink-secondary);
+}
+
+.rankings-row {
+  border-bottom: 1px solid var(--border);
+  text-decoration: none;
+  color: var(--ink);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.rankings-row:last-child {
+  border-bottom: none;
+}
+
+.rank-num {
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.rank-subway-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18rem;
+  margin-left: 0.35rem;
+  vertical-align: middle;
+}
+
 /* Hover States Guarded for Fine Pointers Only */
 @media (hover: hover) and (pointer: fine) {
   .icon-btn:hover,
   .secondary-btn:hover,
   .ext-search-link:hover,
   .filters-toggle-btn:hover,
+  .topbar-link:hover,
+  .preset-chip:hover,
+  .ai-example-chip:hover,
+  .ac-item:hover,
   .subway-filter-btn:hover,
   .avail-seg-btn:not([aria-pressed="true"]):hover,
   .toggle-btn:not([aria-pressed="true"]):hover {
     background-color: var(--surface-hover);
     border-color: var(--border-strong);
+  }
+
+  .rankings-row:hover {
+    background-color: var(--surface-hover);
+  }
+
+  .rankings-cat-tab:not([aria-selected="true"]):hover {
+    background-color: var(--surface-hover);
+    color: var(--ink);
   }
 
   .boro-tab:not([aria-pressed="true"]):hover,
@@ -3081,7 +3587,12 @@ p {
   }
 
   .site-title {
-    font-size: 1.05rem;
+    font-size: 1.125rem;
+  }
+
+  .topbar-link {
+    padding: 0 0.5rem;
+    font-size: 0.78rem;
   }
 
   .topbar-right {
@@ -3220,8 +3731,51 @@ p {
 
   .map-legend-sep,
   .map-legend-hint,
-  .map-legend-sep-hint {
+  .map-legend-sep-hint,
+  .map-legend-freshness {
     display: none;
+  }
+
+  .map-presets-bar {
+    display: none;
+  }
+
+  .ai-search-form {
+    flex-direction: column;
+  }
+
+  .rankings-title {
+    font-size: 1.45rem;
+  }
+
+  .rankings-board-tabs {
+    grid-template-columns: 1fr;
+  }
+
+  .rankings-header-row {
+    display: none;
+  }
+
+  .rankings-row {
+    grid-template-columns: 42px 76px minmax(0, 1fr);
+    gap: 0.35rem 0.55rem;
+    padding: 0.75rem 0.65rem;
+  }
+
+  .rankings-row .cell-location,
+  .rankings-row .cell-rent,
+  .rankings-row .cell-signals {
+    grid-column: 1 / -1;
+  }
+
+  .rankings-row .cell-units {
+    display: none;
+  }
+
+  .rankings-row .cell-rent {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 0.45rem;
   }
 
   .map-legend-stats {
